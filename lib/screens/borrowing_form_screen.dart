@@ -1,18 +1,23 @@
 import 'package:flutter/material.dart';
 
-import '../data/simikro_store.dart';
-import '../models/inventory_item.dart';
+import '../models/borrow_model.dart';
+import '../models/item_model.dart';
+import '../models/user_model.dart';
+import '../services/borrow_service.dart';
+import '../services/item_service.dart';
+import '../utils/borrow_rules.dart';
 import '../utils/date_formatter.dart';
+import '../widgets/state_views.dart';
 import '../widgets/status_badge.dart';
 
 class BorrowingFormScreen extends StatefulWidget {
   const BorrowingFormScreen({
     super.key,
-    required this.store,
+    required this.user,
     this.initialItemId,
   });
 
-  final SiMikroStore store;
+  final UserModel user;
   final String? initialItemId;
 
   @override
@@ -22,11 +27,16 @@ class BorrowingFormScreen extends StatefulWidget {
 class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _reasonController = TextEditingController();
+  final _borrowService = BorrowService();
+  late final Stream<List<InventoryItem>> _itemsStream =
+      ItemService().itemsStream();
 
-  late String _selectedItemId;
+  String? _selectedItemId;
+  Stream<List<BorrowingRecord>>? _scheduleStream;
   int _jumlah = 1;
   late DateTime _tanggalPinjam;
   late DateTime _tanggalKembali;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -34,23 +44,19 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
     final today = dateOnly(DateTime.now());
     _tanggalPinjam = today;
     _tanggalKembali = today.add(const Duration(days: 1));
-
-    final items = widget.store.items;
-    if (widget.initialItemId != null &&
-        widget.store.findItemById(widget.initialItemId!) != null) {
-      _selectedItemId = widget.initialItemId!;
-    } else {
-      final firstAvailable = items.where((item) => item.isAvailable).toList();
-      _selectedItemId = firstAvailable.isNotEmpty
-          ? firstAvailable.first.id
-          : items.first.id;
-    }
+    if (widget.initialItemId != null) _selectItem(widget.initialItemId!);
   }
 
   @override
   void dispose() {
     _reasonController.dispose();
     super.dispose();
+  }
+
+  void _selectItem(String itemId) {
+    _selectedItemId = itemId;
+    _scheduleStream = _borrowService.activeScheduleStream(itemId);
+    _jumlah = 1;
   }
 
   Future<void> _pickDate({required bool isStart}) async {
@@ -78,58 +84,102 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
     });
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-
-    final error = widget.store.submitBorrowing(
-      user: widget.store.studentUser,
-      itemId: _selectedItemId,
-      jumlah: _jumlah,
-      tanggalPinjam: _tanggalPinjam,
-      tanggalKembali: _tanggalKembali,
-      alasan: _reasonController.text,
-    );
-
-    if (error != null) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(error)));
+    final itemId = _selectedItemId;
+    if (itemId == null) {
+      showAppSnack(context, 'Pilih alat terlebih dahulu.', error: true);
       return;
     }
 
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('Pengajuan peminjaman berhasil dikirim.'),
-        ),
+    setState(() => _submitting = true);
+    try {
+      await _borrowService.createBorrowing(
+        user: widget.user,
+        itemId: itemId,
+        jumlah: _jumlah,
+        tanggalPinjam: _tanggalPinjam,
+        tanggalKembali: _tanggalKembali,
+        alasan: _reasonController.text,
       );
-    Navigator.of(context).pop(true);
+      if (!mounted) return;
+      showAppSnack(
+        context,
+        'Pengajuan peminjaman berhasil dikirim dan menunggu persetujuan admin.',
+      );
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) showAppSnack(context, friendlyError(e), error: true);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final student = widget.store.studentUser;
+    final student = widget.user;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Form Peminjaman')),
       body: SafeArea(
-        child: ListenableBuilder(
-          listenable: widget.store,
-          builder: (context, _) {
-            final items = widget.store.items;
-            final selectedItem =
-                widget.store.findItemById(_selectedItemId) ?? items.first;
-            final scheduleCheck = widget.store.checkScheduleConflict(
-              itemId: selectedItem.id,
-              jumlah: _jumlah,
-              tanggalPinjam: _tanggalPinjam,
-              tanggalKembali: _tanggalKembali,
-            );
-            final maxStepper =
-                selectedItem.stokTotal > 0 ? selectedItem.stokTotal : 1;
+        child: StreamBuilder<List<InventoryItem>>(
+          stream: _itemsStream,
+          builder: (context, itemSnap) {
+            if (itemSnap.hasError) {
+              return ErrorStateView(error: itemSnap.error);
+            }
+            if (itemSnap.connectionState == ConnectionState.waiting) {
+              return const LoadingView(message: 'Memuat daftar alat...');
+            }
+            final items = itemSnap.data ?? const <InventoryItem>[];
+            if (items.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.all(20),
+                child: EmptyStateView(
+                  icon: Icons.inventory_2_outlined,
+                  message: 'Belum ada alat yang dapat dipinjam.',
+                ),
+              );
+            }
+
+            InventoryItem? selectedItem;
+            for (final item in items) {
+              if (item.id == _selectedItemId) selectedItem = item;
+            }
+            if (selectedItem == null) {
+              final fallback = items.firstWhere(
+                (item) => item.isAvailable,
+                orElse: () => items.first,
+              );
+              _selectItem(fallback.id);
+              selectedItem = fallback;
+            }
+            final item = selectedItem;
+            final maxStepper = item.stokTersedia;
+            if (maxStepper > 0 && _jumlah > maxStepper) _jumlah = maxStepper;
+
+            return StreamBuilder<List<BorrowingRecord>>(
+              stream: _scheduleStream,
+              builder: (context, scheduleSnap) {
+                final schedule = scheduleSnap.data ?? const <BorrowingRecord>[];
+                final scheduleCheck = evaluateBorrowRequest(
+                  stokTotal: item.stokTotal,
+                  stokTersedia: item.stokTersedia,
+                  jumlah: _jumlah,
+                  tanggalPinjam: _tanggalPinjam,
+                  tanggalKembali: _tanggalKembali,
+                  existing: schedule.map(
+                    (b) => ReservedRange(
+                      start: b.tanggalPinjam,
+                      end: b.tanggalKembali,
+                      jumlah: b.jumlah,
+                    ),
+                  ),
+                );
+                final scheduleLoading =
+                    scheduleSnap.connectionState == ConnectionState.waiting;
 
             return SingleChildScrollView(
               padding: const EdgeInsets.all(20),
@@ -147,13 +197,14 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                           foregroundColor: colorScheme.onPrimaryContainer,
                           child: const Icon(Icons.person_outline),
                         ),
-                        title: Text(student.name),
+                        title: Text(student.nama),
                         subtitle: Text('NIM ${student.nim} • ${student.email}'),
                       ),
                     ),
                     const SizedBox(height: 18),
                     DropdownButtonFormField<String>(
-                      initialValue: selectedItem.id,
+                      key: ValueKey('item-${item.id}'),
+                      initialValue: item.id,
                       isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Pilih Alat Inventaris',
@@ -162,10 +213,10 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                       ),
                       items: items
                           .map(
-                            (item) => DropdownMenuItem<String>(
-                              value: item.id,
+                            (option) => DropdownMenuItem<String>(
+                              value: option.id,
                               child: Text(
-                                '${item.namaAlat} (Tersedia ${item.stokTersedia}/${item.stokTotal})',
+                                '${option.namaAlat} (Tersedia ${option.stokTersedia}/${option.stokTotal})',
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -173,14 +224,11 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                           .toList(),
                       onChanged: (value) {
                         if (value == null) return;
-                        setState(() {
-                          _selectedItemId = value;
-                          _jumlah = 1;
-                        });
+                        setState(() => _selectItem(value));
                       },
                     ),
                     const SizedBox(height: 12),
-                    _SelectedItemInfo(item: selectedItem),
+                    _SelectedItemInfo(item: item),
                     const SizedBox(height: 18),
                     Text(
                       'Jumlah Peminjaman',
@@ -226,6 +274,15 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                         ],
                       ),
                     ),
+                    const SizedBox(height: 4),
+                    Text(
+                      maxStepper > 0
+                          ? 'Batas 1 - $maxStepper unit (stok tersedia).'
+                          : 'Stok alat ini sedang habis.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                     const SizedBox(height: 18),
                     Text(
                       'Jadwal Peminjaman',
@@ -254,7 +311,20 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                       ],
                     ),
                     const SizedBox(height: 14),
-                    _ScheduleStatusBanner(result: scheduleCheck),
+                    if (scheduleLoading)
+                      const LinearProgressIndicator()
+                    else if (scheduleSnap.hasError)
+                      _ScheduleStatusBanner(
+                        result: ScheduleCheckResult(
+                          isValid: true,
+                          message:
+                              'Jadwal lain belum dapat dimuat. Validasi bentrok tetap dilakukan saat pengajuan dikirim.',
+                          reservedOnRange: 0,
+                          maxAvailableForRange: item.stokTersedia,
+                        ),
+                      )
+                    else
+                      _ScheduleStatusBanner(result: scheduleCheck),
                     const SizedBox(height: 18),
                     TextFormField(
                       controller: _reasonController,
@@ -276,13 +346,28 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                     ),
                     const SizedBox(height: 24),
                     FilledButton.icon(
-                      onPressed: scheduleCheck.isValid ? _submit : null,
-                      icon: const Icon(Icons.send_outlined),
-                      label: const Text('Ajukan Peminjaman'),
+                      onPressed: (scheduleCheck.isValid ||
+                                  scheduleSnap.hasError) &&
+                              !_submitting &&
+                              maxStepper > 0
+                          ? _submit
+                          : null,
+                      icon: _submitting
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.send_outlined),
+                      label: Text(
+                        _submitting ? 'Mengirim...' : 'Ajukan Peminjaman',
+                      ),
                     ),
                   ],
                 ),
               ),
+            );
+              },
             );
           },
         ),

@@ -1,18 +1,34 @@
 import 'package:flutter/material.dart';
 
-import '../data/simikro_store.dart';
+import '../models/borrow_model.dart';
+import '../models/item_model.dart';
+import '../models/user_model.dart';
+import '../services/borrow_service.dart';
+import '../services/item_service.dart';
 import '../widgets/inventory_catalog_view.dart';
+import '../widgets/state_views.dart';
 import 'borrowing_form_screen.dart';
 
-class BorrowingMainScreen extends StatelessWidget {
-  const BorrowingMainScreen({super.key, required this.store});
+/// Halaman Peminjaman / Katalog Barang (real-time Firestore).
+class BorrowingMainScreen extends StatefulWidget {
+  const BorrowingMainScreen({super.key, required this.user});
 
-  final SiMikroStore store;
+  final UserModel user;
 
-  void _openBorrowForm(BuildContext context) {
+  @override
+  State<BorrowingMainScreen> createState() => _BorrowingMainScreenState();
+}
+
+class _BorrowingMainScreenState extends State<BorrowingMainScreen> {
+  late final Stream<List<InventoryItem>> _itemsStream =
+      ItemService().itemsStream();
+  late final Stream<List<BorrowingRecord>> _myBorrowingsStream =
+      BorrowService().userBorrowingsStream(widget.user.id);
+
+  void _openBorrowForm() {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => BorrowingFormScreen(store: store),
+        builder: (_) => BorrowingFormScreen(user: widget.user),
       ),
     );
   }
@@ -24,37 +40,64 @@ class BorrowingMainScreen extends StatelessWidget {
         title: const Text('Halaman Peminjaman'),
         actions: [
           IconButton(
-            onPressed: () => _openBorrowForm(context),
+            onPressed: _openBorrowForm,
             tooltip: 'Ajukan Peminjaman',
             icon: const Icon(Icons.assignment_add),
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openBorrowForm(context),
+        onPressed: _openBorrowForm,
         icon: const Icon(Icons.add_box_outlined),
         label: const Text('Ajukan Pinjam'),
       ),
       body: SafeArea(
-        child: InventoryCatalogView(
-          store: store,
-          header: _BorrowingHeroCard(
-            store: store,
-            onQuickBorrow: () => _openBorrowForm(context),
-          ),
+        child: StreamBuilder<List<InventoryItem>>(
+          stream: _itemsStream,
+          builder: (context, itemSnap) {
+            if (itemSnap.hasError) return ErrorStateView(error: itemSnap.error);
+            if (itemSnap.connectionState == ConnectionState.waiting) {
+              return const LoadingView(message: 'Memuat katalog...');
+            }
+            final items = itemSnap.data ?? const <InventoryItem>[];
+            return StreamBuilder<List<BorrowingRecord>>(
+              stream: _myBorrowingsStream,
+              builder: (context, borrowSnap) {
+                final pending = (borrowSnap.data ?? const <BorrowingRecord>[])
+                    .where((b) => b.status == BorrowingStatus.pending)
+                    .length;
+                return InventoryCatalogView(
+                  items: items,
+                  user: widget.user,
+                  header: BorrowingHeroCard(
+                    totalItemTypes: items.length,
+                    totalAvailableUnits:
+                        items.fold(0, (sum, i) => sum + i.stokTersedia),
+                    pendingCount: pending,
+                    onQuickBorrow: _openBorrowForm,
+                  ),
+                );
+              },
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _BorrowingHeroCard extends StatelessWidget {
-  const _BorrowingHeroCard({
-    required this.store,
+class BorrowingHeroCard extends StatelessWidget {
+  const BorrowingHeroCard({
+    super.key,
+    required this.totalItemTypes,
+    required this.totalAvailableUnits,
+    required this.pendingCount,
     required this.onQuickBorrow,
   });
 
-  final SiMikroStore store;
+  final int totalItemTypes;
+  final int totalAvailableUnits;
+  final int pendingCount;
   final VoidCallback onQuickBorrow;
 
   @override
@@ -108,15 +151,15 @@ class _BorrowingHeroCard extends StatelessWidget {
               children: [
                 _HeroMetricChip(
                   icon: Icons.category_outlined,
-                  label: '${store.totalItemTypes} Jenis Alat',
+                  label: '$totalItemTypes Jenis Alat',
                 ),
                 _HeroMetricChip(
                   icon: Icons.check_circle_outline,
-                  label: '${store.totalAvailableUnits} Unit Tersedia',
+                  label: '$totalAvailableUnits Unit Tersedia',
                 ),
                 _HeroMetricChip(
                   icon: Icons.schedule,
-                  label: '${store.pendingCount} Menunggu Persetujuan',
+                  label: '$pendingCount Menunggu Persetujuan',
                 ),
               ],
             ),

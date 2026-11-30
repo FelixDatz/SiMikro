@@ -1,3 +1,7 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../utils/firestore_parsers.dart';
+
 enum UserRole {
   admin,
   student;
@@ -12,12 +16,17 @@ enum UserRole {
   }
 
   String get firestoreValue => name;
+
+  static UserRole fromValue(dynamic value) {
+    return value == 'admin' ? UserRole.admin : UserRole.student;
+  }
 }
 
+/// Representasi dokumen `users/{uid}`.
 class UserModel {
   const UserModel({
     required this.id,
-    required this.name,
+    required this.nama,
     required this.nim,
     required this.email,
     required this.role,
@@ -25,19 +34,36 @@ class UserModel {
   });
 
   final String id;
-  final String name;
+  final String nama;
   final String nim;
   final String email;
   final UserRole role;
   final DateTime createdAt;
 
+  bool get isAdmin => role == UserRole.admin;
+
+  factory UserModel.fromMap(String id, Map<String, dynamic> data) {
+    return UserModel(
+      id: id,
+      nama: parseString(data['nama'], fallback: 'Pengguna SiMikro'),
+      nim: parseString(data['nim'], fallback: '-'),
+      email: parseString(data['email']),
+      role: UserRole.fromValue(data['role']),
+      createdAt: parseDate(data['created_at']) ?? DateTime.now(),
+    );
+  }
+
+  factory UserModel.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    return UserModel.fromMap(doc.id, doc.data() ?? const {});
+  }
+
   Map<String, dynamic> toMap() {
     return {
-      'name': name,
+      'nama': nama,
       'nim': nim,
       'email': email,
       'role': role.firestoreValue,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': Timestamp.fromDate(createdAt),
     };
   }
 }

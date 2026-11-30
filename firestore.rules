@@ -1,0 +1,81 @@
+rules_version = '2';
+
+// Firestore Security Rules - SiMikro (HMP Mikroptik)
+// Deploy: firebase deploy --only firestore:rules
+// atau salin isi file ini ke Firebase Console > Firestore Database > Rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc().data.role == 'admin';
+    }
+
+    // ---------------- users ----------------
+    match /users/{uid} {
+      // Pemilik membaca profilnya sendiri; admin membaca semua profil.
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+
+      // Registrasi: hanya boleh membuat dokumen uid sendiri dengan role student.
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'student';
+
+      // Pemilik boleh memperbarui profil tetapi tidak boleh mengubah role.
+      // Admin boleh memperbarui semua profil (termasuk mengangkat admin).
+      allow update: if isAdmin()
+        || (isSignedIn()
+            && request.auth.uid == uid
+            && request.resource.data.role == resource.data.role);
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------------- items ----------------
+    match /items/{itemId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ---------------- borrowings ----------------
+    match /borrowings/{borrowId} {
+      // Mahasiswa membaca miliknya sendiri. Jadwal aktif (approved/borrowed)
+      // boleh dibaca semua pengguna login untuk pengecekan bentrok jadwal.
+      // Admin membaca seluruh data.
+      allow read: if isSignedIn() && (
+        isAdmin()
+        || resource.data.user_id == request.auth.uid
+        || resource.data.status in ['approved', 'borrowed']
+      );
+
+      // Mahasiswa membuat pengajuan atas namanya sendiri, status awal pending.
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.jumlah is int
+        && request.resource.data.jumlah > 0;
+
+      // Mahasiswa hanya boleh membatalkan (pending -> cancelled) miliknya.
+      // Admin boleh memperbarui seluruh peminjaman (approve, reject,
+      // serah terima, pengembalian).
+      allow update: if isAdmin()
+        || (isSignedIn()
+            && resource.data.user_id == request.auth.uid
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['status']));
+
+      allow delete: if isAdmin();
+    }
+  }
+}

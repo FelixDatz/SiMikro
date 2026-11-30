@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../models/borrowing_record.dart';
+import '../models/borrow_model.dart';
 
 IconData categoryIcon(String kategori) {
   final lower = kategori.toLowerCase();
@@ -17,12 +17,30 @@ IconData categoryIcon(String kategori) {
 }
 
 class BorrowingStatusBadge extends StatelessWidget {
-  const BorrowingStatusBadge({super.key, required this.status});
+  const BorrowingStatusBadge({
+    super.key,
+    required this.status,
+    this.overdueDays = 0,
+  });
+
+  /// Buat badge langsung dari record agar status "Terlambat" otomatis.
+  BorrowingStatusBadge.fromRecord(BorrowingRecord record, {super.key})
+      : status = record.status,
+        overdueDays = record.overdueDays;
 
   final BorrowingStatus status;
+  final int overdueDays;
 
   @override
   Widget build(BuildContext context) {
+    if (status == BorrowingStatus.borrowed && overdueDays > 0) {
+      return _StatusPill(
+        label: 'Terlambat $overdueDays hari',
+        color: Colors.red.shade700,
+        icon: Icons.warning_amber_rounded,
+      );
+    }
+
     final (Color color, IconData icon) = switch (status) {
       BorrowingStatus.pending => (Colors.orange.shade800, Icons.schedule),
       BorrowingStatus.approved => (
@@ -59,7 +77,7 @@ class ConditionBadge extends StatelessWidget {
     if (lower == 'baik') {
       color = Colors.green.shade700;
       icon = Icons.verified_outlined;
-    } else if (lower.contains('perawatan')) {
+    } else if (lower.contains('ringan') || lower.contains('perawatan')) {
       color = Colors.orange.shade800;
       icon = Icons.build_circle_outlined;
     } else {
@@ -220,6 +238,34 @@ class MetricCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Avatar alat: memakai `image_url` bila ada, fallback ke ikon kategori.
+class ItemAvatar extends StatelessWidget {
+  const ItemAvatar({
+    super.key,
+    required this.kategori,
+    this.imageUrl,
+    this.radius = 20,
+  });
+
+  final String kategori;
+  final String? imageUrl;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final url = imageUrl?.trim() ?? '';
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: colorScheme.primaryContainer,
+      foregroundColor: colorScheme.onPrimaryContainer,
+      foregroundImage: url.isNotEmpty ? NetworkImage(url) : null,
+      onForegroundImageError: url.isNotEmpty ? (_, _) {} : null,
+      child: Icon(categoryIcon(kategori), size: radius),
     );
   }
 }

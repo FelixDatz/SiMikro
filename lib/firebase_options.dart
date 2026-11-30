@@ -16,15 +16,12 @@ import 'package:flutter/foundation.dart'
 /// ```
 class DefaultFirebaseOptions {
   static FirebaseOptions get currentPlatform {
-    if (kIsWeb) {
-      throw UnsupportedError(
-        'DefaultFirebaseOptions have not been configured for web - '
-        'you can reconfigure this by running the FlutterFire CLI again.',
-      );
+        if (kIsWeb) {
+      return web;
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        return android;
+        return web;
       case TargetPlatform.iOS:
         throw UnsupportedError(
           'DefaultFirebaseOptions have not been configured for ios - '
@@ -52,9 +49,9 @@ class DefaultFirebaseOptions {
     }
   }
 
-  static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyDDOEzbhZo2ioZYEywQTOaHbwQka7252ZQ',
-    appId: '1:941639367865:android:6c757bfc4251e16ea52f68',
+  static const FirebaseOptions web = FirebaseOptions(
+    apiKey: 'AIzaSyD7it-7pBlbUvIJKDJL3AiM_CalpxmHRvA',
+    appId: '1:941639367865:web:f82d16c27dda36e2a52f68',
     messagingSenderId: '941639367865',
     projectId: 'simikro-bc8b3',
     storageBucket: 'simikro-bc8b3.firebasestorage.app',

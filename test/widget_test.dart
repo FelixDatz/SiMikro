@@ -1,170 +1,122 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:simikro/utils/borrow_rules.dart';
 
-import 'package:simikro/data/simikro_store.dart';
-import 'package:simikro/main.dart';
-import 'package:simikro/models/borrowing_record.dart';
-
+/// Unit test aturan bisnis SiMikro (tanpa koneksi Firebase).
+/// Jalankan: flutter test
 void main() {
-  group('SiMikroStore business rules', () {
-    test('handles borrowing lifecycle and updates stock on handover and return', () {
-      final store = SiMikroStore();
-      final itemBefore = store.findItemById('itm_03')!;
-      final initialAvailable = itemBefore.stokTersedia;
+  final base = DateTime(2026, 12, 1);
+  DateTime day(int offset) => base.add(Duration(days: offset));
 
-      final today = DateTime.now();
-      final submitError = store.submitBorrowing(
-        user: store.studentUser,
-        itemId: 'itm_03',
-        jumlah: 2,
-        tanggalPinjam: today.add(const Duration(days: 10)),
-        tanggalKembali: today.add(const Duration(days: 12)),
-        alasan: 'Dokumentasi kegiatan himpunan mahasiswa.',
-      );
-      expect(submitError, isNull);
-
-      final created = store.borrowings.first;
-      expect(created.status, BorrowingStatus.pending);
-      expect(store.findItemById('itm_03')!.stokTersedia, initialAvailable);
-
-      expect(
-        store.approveBorrowing(created.id, catatanAdmin: 'Siap diambil'),
-        isNull,
-      );
-      expect(store.borrowings.first.status, BorrowingStatus.approved);
-      expect(store.findItemById('itm_03')!.stokTersedia, initialAvailable);
-
-      expect(store.handOverBorrowing(created.id), isNull);
-      expect(store.borrowings.first.status, BorrowingStatus.borrowed);
-      expect(
-        store.findItemById('itm_03')!.stokTersedia,
-        initialAvailable - 2,
-      );
-
-      expect(
-        store.returnBorrowing(
-          created.id,
-          kondisiKembali: 'Baik',
-          catatanAdmin: 'Dikembalikan tepat waktu',
-        ),
-        isNull,
-      );
-      final returned = store.borrowings.first;
-      expect(returned.status, BorrowingStatus.returned);
-      expect(returned.kondisiKembali, 'Baik');
-      expect(returned.tanggalDikembalikan, isNotNull);
-      expect(store.findItemById('itm_03')!.stokTersedia, initialAvailable);
+  group('rangesOverlap', () {
+    test('rentang beririsan terdeteksi (inklusif per hari)', () {
+      expect(rangesOverlap(day(0), day(2), day(2), day(4)), isTrue);
+      expect(rangesOverlap(day(1), day(1), day(0), day(3)), isTrue);
     });
 
-    test('rejects borrowing exceeding available stock and schedule overlap', () {
-      final store = SiMikroStore();
-      final today = DateTime.now();
-
-      final overStock = store.checkScheduleConflict(
-        itemId: 'itm_02',
-        jumlah: 5,
-        tanggalPinjam: today,
-        tanggalKembali: today.add(const Duration(days: 1)),
-      );
-      expect(overStock.isValid, isFalse);
-
-      // itm_04 has stokTotal 2, stokTersedia 2, and 1 unit already approved
-      // for today + 1d .. today + 2d (brw_04).
-      final conflict = store.checkScheduleConflict(
-        itemId: 'itm_04',
-        jumlah: 2,
-        tanggalPinjam: today.add(const Duration(days: 1)),
-        tanggalKembali: today.add(const Duration(days: 2)),
-      );
-      expect(conflict.isValid, isFalse);
-      expect(conflict.reservedOnRange, 1);
-      expect(conflict.maxAvailableForRange, 1);
+    test('rentang tidak beririsan', () {
+      expect(rangesOverlap(day(0), day(1), day(2), day(3)), isFalse);
     });
   });
 
-  group('SiMikro UI navigation tests', () {
-    testWidgets('Home screen displays all three entry points', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(const SiMikroApp());
-
-      expect(find.text('SiMikro'), findsWidgets);
-      expect(find.text('Halaman Utama Peminjaman'), findsOneWidget);
-      expect(find.text('Dashboard Mahasiswa'), findsOneWidget);
-      expect(find.text('Dashboard Admin'), findsOneWidget);
+  group('evaluateBorrowRequest', () {
+    test('valid bila stok cukup dan tidak ada bentrok', () {
+      final result = evaluateBorrowRequest(
+        stokTotal: 3,
+        stokTersedia: 3,
+        jumlah: 2,
+        tanggalPinjam: day(0),
+        tanggalKembali: day(1),
+        existing: const [],
+      );
+      expect(result.isValid, isTrue);
+      expect(result.maxAvailableForRange, 3);
     });
 
-    testWidgets('Halaman Utama Peminjaman opens catalog and borrowing form', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(const SiMikroApp());
-
-      await tester.tap(find.text('Halaman Utama Peminjaman'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Halaman Peminjaman'), findsOneWidget);
-      expect(find.text('Proyektor Epson EB-X500'), findsOneWidget);
-
-      await tester.tap(find.text('Ajukan Pinjam'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Form Peminjaman'), findsOneWidget);
-      expect(find.text('Ajukan Peminjaman'), findsOneWidget);
+    test('ditolak bila tanggal kembali lebih awal dari tanggal pinjam', () {
+      final result = evaluateBorrowRequest(
+        stokTotal: 3,
+        stokTersedia: 3,
+        jumlah: 1,
+        tanggalPinjam: day(3),
+        tanggalKembali: day(1),
+        existing: const [],
+      );
+      expect(result.isValid, isFalse);
+      expect(result.message, contains('Tanggal kembali'));
     });
 
-    testWidgets('Dashboard Mahasiswa renders and switches all 4 tabs', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(const SiMikroApp());
-
-      await tester.tap(find.text('Dashboard Mahasiswa'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Dashboard Mahasiswa'), findsOneWidget);
-      expect(find.text('Home'), findsOneWidget);
-      expect(find.text('Katalog'), findsOneWidget);
-      expect(find.text('Riwayat'), findsOneWidget);
-      expect(find.text('Profil'), findsOneWidget);
-
-      await tester.tap(find.text('Katalog'));
-      await tester.pumpAndSettle();
-      expect(find.text('Katalog Inventaris'), findsOneWidget);
-
-      await tester.tap(find.text('Riwayat'));
-      await tester.pumpAndSettle();
-      expect(find.text('Riwayat Peminjaman'), findsOneWidget);
-
-      await tester.tap(find.text('Profil'));
-      await tester.pumpAndSettle();
-      expect(find.text('Profil Mahasiswa'), findsOneWidget);
+    test('ditolak bila jumlah melebihi stok tersedia', () {
+      final result = evaluateBorrowRequest(
+        stokTotal: 2,
+        stokTersedia: 1,
+        jumlah: 2,
+        tanggalPinjam: day(0),
+        tanggalKembali: day(1),
+        existing: const [],
+      );
+      expect(result.isValid, isFalse);
+      expect(result.message, contains('stok tersedia'));
     });
 
-    testWidgets('Dashboard Admin renders and switches all 4 tabs', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(const SiMikroApp());
+    test('ditolak bila bentrok jadwal (double-booking)', () {
+      // Sound System: stok total 2, 1 unit sudah disetujui 1-3 Des.
+      final result = evaluateBorrowRequest(
+        stokTotal: 2,
+        stokTersedia: 2,
+        jumlah: 2,
+        tanggalPinjam: day(2),
+        tanggalKembali: day(4),
+        existing: [ReservedRange(start: day(0), end: day(2), jumlah: 1)],
+      );
+      expect(result.isValid, isFalse);
+      expect(result.reservedOnRange, 1);
+      expect(result.maxAvailableForRange, 1);
+      expect(result.message, contains('bentrok'));
+    });
 
-      await tester.ensureVisible(find.text('Dashboard Admin'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Dashboard Admin'));
-      await tester.pumpAndSettle();
+    test('peminjaman di luar rentang terpakai tetap valid', () {
+      final result = evaluateBorrowRequest(
+        stokTotal: 2,
+        stokTersedia: 2,
+        jumlah: 2,
+        tanggalPinjam: day(5),
+        tanggalKembali: day(6),
+        existing: [ReservedRange(start: day(0), end: day(2), jumlah: 1)],
+      );
+      expect(result.isValid, isTrue);
+    });
+  });
 
-      expect(find.text('Dashboard Admin'), findsOneWidget);
-      expect(find.text('Dashboard'), findsOneWidget);
-      expect(find.text('Permintaan'), findsOneWidget);
-      expect(find.text('Inventaris'), findsOneWidget);
-      expect(find.text('Profil'), findsOneWidget);
+  group('stok', () {
+    test('penyesuaian stok tersedia saat stok total diubah', () {
+      // 5 total, 3 tersedia (2 dipinjam) -> total baru 8 => tersedia 6.
+      expect(
+        adjustAvailableStock(oldTotal: 5, oldAvailable: 3, newTotal: 8),
+        6,
+      );
+      // Total diturunkan ke 2 padahal 2 dipinjam => tersedia 0 (tidak minus).
+      expect(
+        adjustAvailableStock(oldTotal: 5, oldAvailable: 3, newTotal: 2),
+        0,
+      );
+    });
 
-      await tester.tap(find.text('Permintaan'));
-      await tester.pumpAndSettle();
-      expect(find.text('Permintaan Peminjaman'), findsOneWidget);
+    test('pengembalian tidak membuat stok melebihi stok total', () {
+      expect(restoreStock(stokTersedia: 2, jumlah: 1, stokTotal: 4), 3);
+      expect(restoreStock(stokTersedia: 4, jumlah: 2, stokTotal: 4), 4);
+    });
+  });
 
-      await tester.tap(find.text('Inventaris'));
-      await tester.pumpAndSettle();
-      expect(find.text('Manajemen Inventaris'), findsOneWidget);
+  group('keterlambatan & kondisi', () {
+    test('hitung hari terlambat', () {
+      expect(daysOverdue(day(0), day(3)), 3);
+      expect(daysOverdue(day(3), day(0)), 0);
+      expect(daysOverdue(day(0), day(0)), 0);
+    });
 
-      await tester.tap(find.text('Profil'));
-      await tester.pumpAndSettle();
-      expect(find.text('Profil Admin'), findsOneWidget);
+    test('kondisi terburuk dipakai setelah pengembalian', () {
+      expect(worseCondition('Baik', 'Rusak Ringan'), 'Rusak Ringan');
+      expect(worseCondition('Rusak', 'Baik'), 'Rusak');
     });
   });
 }

@@ -1,4 +1,4 @@
-﻿# SiMikro
+# SiMikro
 
 **Sistem Informasi Peminjaman Inventaris Mikroptik**
 
@@ -68,14 +68,38 @@ Navigasi utama admin: Dashboard, Permintaan, Inventaris, dan Profil.
 |---|---|
 | Flutter | Framework pengembangan aplikasi mobile |
 | Dart | Bahasa pemrograman |
-| Firebase Authentication | Rencana layanan autentikasi pengguna |
-| Cloud Firestore | Rencana database NoSQL |
+| Firebase Authentication | Login & registrasi Email/Password |
+| Cloud Firestore | Database NoSQL real-time (`users`, `items`, `borrowings`) |
 
-**Catatan:** Flutter dan Dart telah digunakan untuk membuat struktur awal aplikasi. Integrasi Firebase Authentication dan Cloud Firestore masih merupakan bagian dari rencana pengembangan dan belum diimplementasikan.
+## Struktur Kode (Minggu ke-3)
+
+```
+lib/
+├── main.dart                     # Firebase.initializeApp + SplashScreen
+├── models/                       # user_model, item_model, borrow_model
+├── services/                     # auth_service, item_service, borrow_service
+├── screens/                      # splash, login, register, student_main,
+│                                 # admin_main, borrowing_main, borrowing_form,
+│                                 # item_detail
+├── widgets/                      # status_badge, inventory_catalog_view, state_views
+└── utils/                        # borrow_rules (aturan bisnis murni), parsers, tanggal
+firestore.rules                   # Security Rules siap deploy
+```
+
+Seluruh data dummy telah diganti dengan `StreamBuilder` ke Cloud Firestore.
+
+## Setup Akun Admin & Data Awal
+
+1. Deploy rules: `firebase deploy --only firestore:rules` (atau salin `firestore.rules` ke Firebase Console > Firestore > Rules).
+2. Daftar akun melalui halaman **Daftar** di aplikasi (otomatis `role: student`).
+3. Di Firebase Console > Firestore > `users/{uid}`, ubah field `role` menjadi `admin` untuk akun pengurus.
+4. Login sebagai admin, lalu tekan **Isi Data Awal** (Dashboard/Inventaris kosong) atau **Profil > Seeder Data Awal Inventaris** untuk mengisi 6 alat awal.
+
+Jika Firestore meminta index saat query dijalankan, klik tautan pada log `flutter run` untuk membuat index secara otomatis.
 
 ## Rancangan Database
 
-Database direncanakan menggunakan Cloud Firestore dengan struktur koleksi berikut.
+Database menggunakan Cloud Firestore dengan struktur koleksi berikut.
 
 ### `users`
 
@@ -83,7 +107,7 @@ Menyimpan informasi pengguna.
 
 | Field | Keterangan |
 |---|---|
-| `name` | Nama pengguna |
+| `nama` | Nama pengguna |
 | `nim` | Nomor Induk Mahasiswa |
 | `email` | Alamat email |
 | `role` | Peran pengguna (`admin` / `student`) |
@@ -123,7 +147,7 @@ Menyimpan data transaksi peminjaman.
 | `kondisi_kembali` | Kondisi alat saat dikembalikan |
 | `created_at` | Waktu pengajuan |
 
-Status transaksi yang direncanakan:
+Status transaksi:
 
 - `pending`
 - `approved`

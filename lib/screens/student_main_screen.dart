@@ -1,43 +1,44 @@
 import 'package:flutter/material.dart';
 
-import '../data/simikro_store.dart';
-import '../models/borrowing_record.dart';
+import '../models/borrow_model.dart';
+import '../models/item_model.dart';
+import '../models/user_model.dart';
+import '../services/auth_service.dart';
+import '../services/borrow_service.dart';
+import '../services/item_service.dart';
 import '../utils/date_formatter.dart';
 import '../widgets/inventory_catalog_view.dart';
+import '../widgets/state_views.dart';
 import '../widgets/status_badge.dart';
-import 'admin_dashboard_screen.dart';
 import 'borrowing_form_screen.dart';
 import 'borrowing_main_screen.dart';
 
-enum _HistoryFilter {
-  all('Semua'),
-  pending('Menunggu'),
-  approved('Disetujui'),
-  borrowed('Dipinjam'),
-  returned('Dikembalikan'),
-  other('Lainnya');
+enum _HistoryView {
+  active('Aktif'),
+  finished('Selesai');
 
-  const _HistoryFilter(this.label);
+  const _HistoryView(this.label);
   final String label;
 }
 
-class UserDashboardScreen extends StatefulWidget {
-  const UserDashboardScreen({
-    super.key,
-    required this.store,
-    this.isFirebaseReady = false,
-  });
+class StudentMainScreen extends StatefulWidget {
+  const StudentMainScreen({super.key, required this.user});
 
-  final SiMikroStore store;
-  final bool isFirebaseReady;
+  final UserModel user;
 
   @override
-  State<UserDashboardScreen> createState() => _UserDashboardScreenState();
+  State<StudentMainScreen> createState() => _StudentMainScreenState();
 }
 
-class _UserDashboardScreenState extends State<UserDashboardScreen> {
+class _StudentMainScreenState extends State<StudentMainScreen> {
+  final _borrowService = BorrowService();
+  late final Stream<List<InventoryItem>> _itemsStream =
+      ItemService().itemsStream();
+  late final Stream<List<BorrowingRecord>> _myBorrowingsStream =
+      _borrowService.userBorrowingsStream(widget.user.id);
+
   int _currentIndex = 0;
-  _HistoryFilter _historyFilter = _HistoryFilter.all;
+  _HistoryView _historyView = _HistoryView.active;
 
   static const _titles = [
     'Dashboard Mahasiswa',
@@ -49,7 +50,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   void _openBorrowingMain() {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => BorrowingMainScreen(store: widget.store),
+        builder: (_) => BorrowingMainScreen(user: widget.user),
       ),
     );
   }
@@ -58,7 +59,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => BorrowingFormScreen(
-          store: widget.store,
+          user: widget.user,
           initialItemId: itemId,
         ),
       ),
@@ -90,14 +91,33 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
 
     if (!mounted || confirmed != true) return;
 
-    final error = widget.store.cancelBorrowing(record.id);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(error ?? 'Pengajuan peminjaman dibatalkan.'),
-        ),
-      );
+    try {
+      await _borrowService.cancelBorrowing(record.id);
+      if (mounted) showAppSnack(context, 'Pengajuan peminjaman dibatalkan.');
+    } catch (e) {
+      if (mounted) showAppSnack(context, friendlyError(e), error: true);
+    }
+  }
+
+  Future<void> _confirmLogout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Keluar dari SiMikro?'),
+        content: const Text('Anda perlu login kembali untuk mengakses aplikasi.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Keluar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await AuthService().logout();
   }
 
   @override
@@ -105,15 +125,34 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(_titles[_currentIndex])),
       body: SafeArea(
-        child: ListenableBuilder(
-          listenable: widget.store,
-          builder: (context, _) {
-            return switch (_currentIndex) {
-              0 => _buildHomeTab(context),
-              1 => InventoryCatalogView(store: widget.store),
-              2 => _buildHistoryTab(context),
-              _ => _buildProfileTab(context),
-            };
+        child: StreamBuilder<List<InventoryItem>>(
+          stream: _itemsStream,
+          builder: (context, itemSnap) {
+            return StreamBuilder<List<BorrowingRecord>>(
+              stream: _myBorrowingsStream,
+              builder: (context, borrowSnap) {
+                if (itemSnap.hasError || borrowSnap.hasError) {
+                  return ErrorStateView(
+                    error: itemSnap.error ?? borrowSnap.error,
+                  );
+                }
+                if (_currentIndex != 3 &&
+                    (itemSnap.connectionState == ConnectionState.waiting ||
+                        borrowSnap.connectionState ==
+                            ConnectionState.waiting)) {
+                  return const LoadingView(message: 'Memuat data...');
+                }
+                final items = itemSnap.data ?? const <InventoryItem>[];
+                final myBorrowings =
+                    borrowSnap.data ?? const <BorrowingRecord>[];
+                return switch (_currentIndex) {
+                  0 => _buildHomeTab(context, items, myBorrowings),
+                  1 => InventoryCatalogView(items: items, user: widget.user),
+                  2 => _buildHistoryTab(context, myBorrowings),
+                  _ => _buildProfileTab(context, myBorrowings),
+                };
+              },
+            );
           },
         ),
       ),
@@ -146,11 +185,14 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     );
   }
 
-  Widget _buildHomeTab(BuildContext context) {
+  Widget _buildHomeTab(
+    BuildContext context,
+    List<InventoryItem> items,
+    List<BorrowingRecord> myBorrowings,
+  ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final student = widget.store.studentUser;
-    final myBorrowings = widget.store.borrowingsForUser(student.id);
+    final student = widget.user;
 
     final pendingCount =
         myBorrowings.where((b) => b.status == BorrowingStatus.pending).length;
@@ -159,9 +201,13 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     final returnedCount =
         myBorrowings.where((b) => b.status == BorrowingStatus.returned).length;
 
-    final recentBorrowings = myBorrowings.take(3).toList();
+    // Aktif diprioritaskan, lalu riwayat terbaru.
+    final recentBorrowings = [
+      ...myBorrowings.where((b) => b.status.isActive),
+      ...myBorrowings.where((b) => !b.status.isActive),
+    ].take(3).toList();
     final availableItems =
-        widget.store.items.where((item) => item.isAvailable).take(3).toList();
+        items.where((item) => item.isAvailable).take(3).toList();
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -188,7 +234,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Halo, ${student.name}',
+                            'Halo, ${student.nama}',
                             style: theme.textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.bold,
                               color: colorScheme.onPrimaryContainer,
@@ -275,12 +321,9 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
         ),
         const SizedBox(height: 6),
         if (recentBorrowings.isEmpty)
-          const Card(
-            elevation: 0,
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Belum ada riwayat peminjaman.'),
-            ),
+          const EmptyStateView(
+            icon: Icons.receipt_long_outlined,
+            message: 'Belum ada peminjaman. Ajukan peminjaman pertama Anda!',
           )
         else
           ...recentBorrowings.map(
@@ -299,7 +342,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                 subtitle: Text(
                   '${record.jumlah} unit • ${formatDateRange(record.tanggalPinjam, record.tanggalKembali)}',
                 ),
-                trailing: BorrowingStatusBadge(status: record.status),
+                trailing: BorrowingStatusBadge.fromRecord(record),
               ),
             ),
           ),
@@ -321,6 +364,11 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
           ],
         ),
         const SizedBox(height: 6),
+        if (availableItems.isEmpty)
+          const EmptyStateView(
+            icon: Icons.inventory_2_outlined,
+            message: 'Belum ada alat yang tersedia saat ini.',
+          ),
         ...availableItems.map(
           (item) => Card(
             elevation: 0,
@@ -330,10 +378,9 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
               side: BorderSide(color: colorScheme.outlineVariant),
             ),
             child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: colorScheme.primaryContainer,
-                foregroundColor: colorScheme.onPrimaryContainer,
-                child: Icon(categoryIcon(item.kategori)),
+              leading: ItemAvatar(
+                kategori: item.kategori,
+                imageUrl: item.imageUrl,
               ),
               title: Text(
                 item.namaAlat,
@@ -353,63 +400,52 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     );
   }
 
-  Widget _buildHistoryTab(BuildContext context) {
+  Widget _buildHistoryTab(
+    BuildContext context,
+    List<BorrowingRecord> myBorrowings,
+  ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final myBorrowings =
-        widget.store.borrowingsForUser(widget.store.studentUser.id);
 
+    final activeCount = myBorrowings.where((b) => b.status.isActive).length;
     final filtered = myBorrowings.where((record) {
-      return switch (_historyFilter) {
-        _HistoryFilter.all => true,
-        _HistoryFilter.pending => record.status == BorrowingStatus.pending,
-        _HistoryFilter.approved => record.status == BorrowingStatus.approved,
-        _HistoryFilter.borrowed => record.status == BorrowingStatus.borrowed,
-        _HistoryFilter.returned => record.status == BorrowingStatus.returned,
-        _HistoryFilter.other => record.status == BorrowingStatus.rejected ||
-            record.status == BorrowingStatus.cancelled,
-      };
+      return _historyView == _HistoryView.active
+          ? record.status.isActive
+          : !record.status.isActive;
     }).toList();
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: _HistoryFilter.values.map((filter) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: FilterChip(
-                  label: Text(filter.label),
-                  selected: _historyFilter == filter,
-                  onSelected: (_) => setState(() => _historyFilter = filter),
+        SegmentedButton<_HistoryView>(
+          segments: _HistoryView.values
+              .map(
+                (view) => ButtonSegment<_HistoryView>(
+                  value: view,
+                  label: Text(
+                    view == _HistoryView.active
+                        ? '${view.label} ($activeCount)'
+                        : '${view.label} (${myBorrowings.length - activeCount})',
+                  ),
+                  icon: Icon(
+                    view == _HistoryView.active
+                        ? Icons.pending_actions
+                        : Icons.task_alt,
+                  ),
                 ),
-              );
-            }).toList(),
-          ),
+              )
+              .toList(),
+          selected: {_historyView},
+          onSelectionChanged: (selection) =>
+              setState(() => _historyView = selection.first),
         ),
         const SizedBox(height: 14),
         if (filtered.isEmpty)
-          Card(
-            elevation: 0,
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.history_toggle_off,
-                    size: 40,
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Belum ada transaksi pada filter ini.',
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
-            ),
+          EmptyStateView(
+            icon: Icons.history_toggle_off,
+            message: _historyView == _HistoryView.active
+                ? 'Tidak ada peminjaman aktif (Menunggu, Disetujui, Dipinjam).'
+                : 'Belum ada riwayat peminjaman yang selesai.',
           )
         else
           ...filtered.map(
@@ -449,7 +485,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        BorrowingStatusBadge(status: record.status),
+                        BorrowingStatusBadge.fromRecord(record),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -460,7 +496,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                     if (record.isOverdue) ...[
                       const SizedBox(height: 8),
                       Text(
-                        'Perhatian: Peminjaman melewati batas tanggal pengembalian.',
+                        'Terlambat ${record.overdueDays} hari dari batas pengembalian (${formatDate(record.tanggalKembali)}). Segera kembalikan ke sekretariat.',
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: Colors.red.shade700,
                           fontWeight: FontWeight.w600,
@@ -521,11 +557,13 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     );
   }
 
-  Widget _buildProfileTab(BuildContext context) {
+  Widget _buildProfileTab(
+    BuildContext context,
+    List<BorrowingRecord> myBorrowings,
+  ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final student = widget.store.studentUser;
-    final total = widget.store.borrowingsForUser(student.id).length;
+    final student = widget.user;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -548,16 +586,9 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  student.name,
+                  student.nama,
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'NIM ${student.nim} • ${student.email}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -572,20 +603,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                     ),
                     Chip(
                       avatar: const Icon(Icons.receipt_long_outlined, size: 16),
-                      label: Text('$total Total Pengajuan'),
-                    ),
-                    Chip(
-                      avatar: Icon(
-                        widget.isFirebaseReady
-                            ? Icons.cloud_done_outlined
-                            : Icons.cloud_outlined,
-                        size: 16,
-                      ),
-                      label: Text(
-                        widget.isFirebaseReady
-                            ? 'Firebase Terhubung'
-                            : 'Mode Pratinjau',
-                      ),
+                      label: Text('${myBorrowings.length} Total Pengajuan'),
                     ),
                   ],
                 ),
@@ -603,40 +621,58 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
           child: Column(
             children: [
               ListTile(
-                leading: const Icon(Icons.assignment_add),
-                title: const Text('Halaman Utama Peminjaman'),
-                subtitle: const Text('Buka katalog dan pengajuan alat'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _openBorrowingMain,
+                leading: const Icon(Icons.person_outline),
+                title: const Text('Nama'),
+                subtitle: Text(student.nama),
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.admin_panel_settings_outlined),
-                title: const Text('Beralih ke Dashboard Admin'),
-                subtitle: const Text('Lihat mode pengelola inventaris'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  Navigator.of(context).pushReplacement(
-                    MaterialPageRoute(
-                      builder: (_) => AdminDashboardScreen(
-                        store: widget.store,
-                        isFirebaseReady: widget.isFirebaseReady,
-                      ),
-                    ),
-                  );
-                },
+                leading: const Icon(Icons.badge_outlined),
+                title: const Text('NIM'),
+                subtitle: Text(student.nim),
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.home_outlined),
-                title: const Text('Kembali ke Beranda Awal'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  Navigator.of(context).popUntil((route) => route.isFirst);
-                },
+                leading: const Icon(Icons.email_outlined),
+                title: const Text('Email'),
+                subtitle: Text(student.email),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.verified_user_outlined),
+                title: const Text('Peran'),
+                subtitle: Text(
+                  '${student.role.label} (${student.role.firestoreValue})',
+                ),
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: colorScheme.outlineVariant),
+          ),
+          child: ListTile(
+            leading: const Icon(Icons.assignment_add),
+            title: const Text('Halaman Utama Peminjaman'),
+            subtitle: const Text('Buka katalog dan pengajuan alat'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openBorrowingMain,
+          ),
+        ),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: _confirmLogout,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.red.shade700,
+            side: BorderSide(color: Colors.red.shade200),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+          ),
+          icon: const Icon(Icons.logout),
+          label: const Text('Logout'),
         ),
       ],
     );

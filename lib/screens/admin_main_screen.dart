@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
-import '../data/simikro_store.dart';
-import '../models/borrowing_record.dart';
-import '../models/inventory_item.dart';
+import '../models/borrow_model.dart';
+import '../models/item_model.dart';
+import '../models/user_model.dart';
+import '../services/auth_service.dart';
+import '../services/borrow_service.dart';
+import '../services/item_service.dart';
 import '../utils/date_formatter.dart';
+import '../widgets/state_views.dart';
 import '../widgets/status_badge.dart';
-import 'borrowing_main_screen.dart';
-import 'user_dashboard_screen.dart';
+import 'item_detail_screen.dart';
 
 enum _AdminRequestFilter {
   all('Semua'),
@@ -19,22 +22,26 @@ enum _AdminRequestFilter {
   final String label;
 }
 
-class AdminDashboardScreen extends StatefulWidget {
-  const AdminDashboardScreen({
-    super.key,
-    required this.store,
-    this.isFirebaseReady = false,
-  });
+class AdminMainScreen extends StatefulWidget {
+  const AdminMainScreen({super.key, required this.user});
 
-  final SiMikroStore store;
-  final bool isFirebaseReady;
+  final UserModel user;
 
   @override
-  State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
+  State<AdminMainScreen> createState() => _AdminMainScreenState();
 }
 
-class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
+class _AdminMainScreenState extends State<AdminMainScreen> {
+  final _itemService = ItemService();
+  final _borrowService = BorrowService();
+  late final Stream<List<InventoryItem>> _itemsStream =
+      _itemService.itemsStream();
+  late final Stream<List<BorrowingRecord>> _borrowingsStream =
+      _borrowService.allBorrowingsStream();
+
   int _currentIndex = 0;
+  String _inventoryCategory = 'Semua';
+  bool _seeding = false;
   _AdminRequestFilter _requestFilter = _AdminRequestFilter.all;
   final _inventorySearchController = TextEditingController();
 
@@ -45,18 +52,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     'Profil Admin',
   ];
 
-  static const _defaultCategories = [
-    'Audio & Visual',
-    'Dokumentasi',
-    'Elektronik',
-    'Perlengkapan',
-  ];
-
-  static const _conditionOptions = [
-    'Baik',
-    'Perlu Perawatan',
-    'Rusak Ringan',
-  ];
+  static const _defaultCategories = kItemCategories;
+  static const _conditionOptions = kItemConditions;
 
   @override
   void dispose() {
@@ -64,11 +61,100 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     super.dispose();
   }
 
-  void _showFeedback(String message) {
+  void _showFeedback(String message, {bool error = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showAppSnack(context, message, error: error);
+  }
+
+  /// Menjalankan aksi async dengan dialog loading + SnackBar hasil.
+  Future<void> _runAction(
+    Future<void> Function() action,
+    String successMessage,
+  ) async {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+    try {
+      await action();
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      _showFeedback(successMessage);
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      _showFeedback(friendlyError(e), error: true);
+    }
+  }
+
+  Future<void> _seedItems() async {
+    setState(() => _seeding = true);
+    try {
+      final added = await _itemService.seedInitialItems();
+      _showFeedback(
+        added > 0
+            ? '$added alat inventaris awal berhasil ditambahkan.'
+            : 'Data awal sudah lengkap, tidak ada alat baru yang ditambahkan.',
+      );
+    } catch (e) {
+      _showFeedback(friendlyError(e), error: true);
+    } finally {
+      if (mounted) setState(() => _seeding = false);
+    }
+  }
+
+  Future<void> _confirmDelete(InventoryItem item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        icon: Icon(Icons.delete_outline, color: Colors.red.shade700),
+        title: const Text('Hapus Alat?'),
+        content: Text(
+          '"${item.namaAlat}" akan dihapus permanen dari inventaris. '
+          'Penghapusan ditolak jika alat masih disetujui/sedang dipinjam.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.red.shade700,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _runAction(
+      () => _itemService.deleteItem(item.id),
+      'Alat "${item.namaAlat}" berhasil dihapus.',
+    );
+  }
+
+  Future<void> _confirmLogout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Keluar dari SiMikro?'),
+        content: const Text('Anda perlu login kembali untuk mengelola inventaris.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Keluar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await AuthService().logout();
   }
 
   Future<void> _showDecisionDialog(
@@ -125,15 +211,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
     if (!mounted || confirmed != true) return;
 
-    final error = approve
-        ? widget.store.approveBorrowing(record.id, catatanAdmin: note)
-        : widget.store.rejectBorrowing(record.id, catatanAdmin: note);
+    if (!approve && note.trim().isEmpty) {
+      _showFeedback('Alasan penolakan wajib diisi.', error: true);
+      return;
+    }
 
-    _showFeedback(
-      error ??
-          (approve
-              ? 'Pengajuan disetujui dan siap serah terima.'
-              : 'Pengajuan peminjaman ditolak.'),
+    await _runAction(
+      () => approve
+          ? _borrowService.approveBorrowing(record, note: note)
+          : _borrowService.rejectBorrowing(record.id, note: note),
+      approve
+          ? 'Pengajuan disetujui dan siap serah terima.'
+          : 'Pengajuan peminjaman ditolak.',
     );
   }
 
@@ -184,10 +273,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
     if (!mounted || confirmed != true) return;
 
-    final error =
-        widget.store.handOverBorrowing(record.id, catatanAdmin: note);
-    _showFeedback(
-      error ?? 'Serah terima dicatat. Stok tersedia telah diperbarui.',
+    await _runAction(
+      () => _borrowService.handOver(record.id, note: note),
+      'Serah terima dicatat. Stok tersedia telah dikurangi.',
     );
   }
 
@@ -219,7 +307,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
-                      children: const ['Baik', 'Rusak Ringan', 'Rusak Berat']
+                      children: kItemConditions
                           .map((option) {
                         return ChoiceChip(
                           label: Text(option),
@@ -263,13 +351,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
     if (!mounted || confirmed != true) return;
 
-    final error = widget.store.returnBorrowing(
-      record.id,
-      kondisiKembali: selectedCondition,
-      catatanAdmin: note,
-    );
-    _showFeedback(
-      error ?? 'Pengembalian berhasil dicatat dan stok telah dikembalikan.',
+    await _runAction(
+      () => _borrowService.returnItem(
+        record.id,
+        kondisiKembali: selectedCondition,
+        note: note,
+      ),
+      'Pengembalian dicatat dan stok tersedia telah dikembalikan.',
     );
   }
 
@@ -282,12 +370,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final totalController = TextEditingController(
       text: existing != null ? '${existing.stokTotal}' : '1',
     );
-    final availableController = TextEditingController(
-      text: existing != null ? '${existing.stokTersedia}' : '1',
+    final imageController = TextEditingController(
+      text: existing?.imageUrl ?? '',
     );
 
-    var selectedCategory = existing?.kategori ?? _defaultCategories.first;
-    var selectedCondition = existing?.kondisi ?? _conditionOptions.first;
+    var selectedCategory = _defaultCategories.contains(existing?.kategori)
+        ? existing!.kategori
+        : _defaultCategories.first;
+    var selectedCondition = _conditionOptions.contains(existing?.kondisi)
+        ? existing!.kondisi
+        : _conditionOptions.first;
 
     final saved = await showDialog<bool>(
       context: context,
@@ -363,33 +455,35 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                               },
                             ),
                           ),
-                          if (existing != null) ...[
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: TextFormField(
-                                controller: availableController,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: 'Stok Tersedia',
-                                  border: OutlineInputBorder(),
-                                ),
-                                validator: (v) {
-                                  final avail = int.tryParse(v?.trim() ?? '');
-                                  final total = int.tryParse(
-                                        totalController.text.trim(),
-                                      ) ??
-                                      0;
-                                  if (avail == null ||
-                                      avail < 0 ||
-                                      avail > total) {
-                                    return '0 - $total';
-                                  }
-                                  return null;
-                                },
-                              ),
-                            ),
-                          ],
                         ],
+                      ),
+                      if (existing != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Saat ini ${existing.stokTersedia}/${existing.stokTotal} tersedia, '
+                          '${existing.stokDipinjam} unit sedang dipinjam. Stok tersedia '
+                          'disesuaikan otomatis mengikuti stok total baru.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: imageController,
+                        keyboardType: TextInputType.url,
+                        decoration: const InputDecoration(
+                          labelText: 'URL Gambar (opsional)',
+                          hintText: 'https://...',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (v) {
+                          final text = v?.trim() ?? '';
+                          if (text.isEmpty) return null;
+                          final uri = Uri.tryParse(text);
+                          if (uri == null || !uri.hasScheme) {
+                            return 'URL tidak valid.';
+                          }
+                          return null;
+                        },
                       ),
                       const SizedBox(height: 12),
                       Text(
@@ -435,38 +529,41 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
     final nama = nameController.text.trim();
     final deskripsi = descController.text.trim();
-    final stokTotal = int.tryParse(totalController.text.trim()) ?? 1;
-    final stokTersedia =
-        int.tryParse(availableController.text.trim()) ?? stokTotal;
+    final stokTotal = int.tryParse(totalController.text.trim()) ?? 0;
+    final imageUrl = imageController.text.trim();
 
     nameController.dispose();
     descController.dispose();
     totalController.dispose();
-    availableController.dispose();
+    imageController.dispose();
 
     if (!mounted || saved != true) return;
 
     if (existing == null) {
-      widget.store.addInventoryItem(
-        namaAlat: nama,
-        kategori: selectedCategory,
-        deskripsi: deskripsi,
-        stokTotal: stokTotal,
-        kondisi: selectedCondition,
-      );
-      _showFeedback('Alat "$nama" berhasil ditambahkan ke inventaris.');
-    } else {
-      widget.store.updateInventoryItem(
-        existing.copyWith(
+      await _runAction(
+        () => _itemService.addItem(
           namaAlat: nama,
           kategori: selectedCategory,
           deskripsi: deskripsi,
           stokTotal: stokTotal,
-          stokTersedia: stokTersedia,
           kondisi: selectedCondition,
+          imageUrl: imageUrl,
         ),
+        'Alat "$nama" berhasil ditambahkan ke inventaris.',
       );
-      _showFeedback('Data alat "$nama" berhasil diperbarui.');
+    } else {
+      await _runAction(
+        () => _itemService.updateItem(
+          itemId: existing.id,
+          namaAlat: nama,
+          kategori: selectedCategory,
+          deskripsi: deskripsi,
+          stokTotal: stokTotal,
+          kondisi: selectedCondition,
+          imageUrl: imageUrl,
+        ),
+        'Data alat "$nama" berhasil diperbarui.',
+      );
     }
   }
 
@@ -475,18 +572,44 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(_titles[_currentIndex])),
       body: SafeArea(
-        child: ListenableBuilder(
-          listenable: widget.store,
-          builder: (context, _) {
-            return switch (_currentIndex) {
-              0 => _buildDashboardTab(context),
-              1 => _buildRequestsTab(context),
-              2 => _buildInventoryTab(context),
-              _ => _buildProfileTab(context),
-            };
+        child: StreamBuilder<List<InventoryItem>>(
+          stream: _itemsStream,
+          builder: (context, itemSnap) {
+            return StreamBuilder<List<BorrowingRecord>>(
+              stream: _borrowingsStream,
+              builder: (context, borrowSnap) {
+                if (itemSnap.hasError || borrowSnap.hasError) {
+                  return ErrorStateView(
+                    error: itemSnap.error ?? borrowSnap.error,
+                  );
+                }
+                if (_currentIndex != 3 &&
+                    (itemSnap.connectionState == ConnectionState.waiting ||
+                        borrowSnap.connectionState ==
+                            ConnectionState.waiting)) {
+                  return const LoadingView(message: 'Memuat data Firestore...');
+                }
+                final items = itemSnap.data ?? const <InventoryItem>[];
+                final borrowings =
+                    borrowSnap.data ?? const <BorrowingRecord>[];
+                return switch (_currentIndex) {
+                  0 => _buildDashboardTab(context, items, borrowings),
+                  1 => _buildRequestsTab(context, borrowings),
+                  2 => _buildInventoryTab(context, items, borrowings),
+                  _ => _buildProfileTab(context, items),
+                };
+              },
+            );
           },
         ),
       ),
+      floatingActionButton: _currentIndex == 2
+          ? FloatingActionButton.extended(
+              onPressed: () => _showInventoryFormDialog(),
+              icon: const Icon(Icons.add),
+              label: const Text('Tambah Alat'),
+            )
+          : null,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (index) => setState(() => _currentIndex = index),
@@ -516,15 +639,26 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  Widget _buildDashboardTab(BuildContext context) {
+  Widget _buildDashboardTab(
+    BuildContext context,
+    List<InventoryItem> items,
+    List<BorrowingRecord> borrowings,
+  ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final admin = widget.store.adminUser;
+    final admin = widget.user;
 
-    final pendingList = widget.store.borrowings
+    final totalUnits = items.fold(0, (sum, i) => sum + i.stokTotal);
+    final availableUnits = items.fold(0, (sum, i) => sum + i.stokTersedia);
+    final borrowedList =
+        borrowings.where((b) => b.status == BorrowingStatus.borrowed).toList();
+    final borrowedUnits = borrowedList.fold(0, (sum, b) => sum + b.jumlah);
+    final overdueCount = borrowedList.where((b) => b.isOverdue).length;
+
+    final pendingList = borrowings
         .where((b) => b.status == BorrowingStatus.pending)
         .toList();
-    final activeHandoverList = widget.store.borrowings
+    final activeHandoverList = borrowings
         .where(
           (b) =>
               b.status == BorrowingStatus.approved ||
@@ -562,7 +696,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${admin.name} • Pengelola Inventaris HMP Mikroptik',
+                        '${admin.nama} • Pengelola Inventaris HMP Mikroptik',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colorScheme.onPrimaryContainer,
                         ),
@@ -581,8 +715,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               child: MetricCard(
                 icon: Icons.category_outlined,
                 label: 'Total Inventaris',
-                value: '${widget.store.totalItemTypes} alat',
-                subtitle: '${widget.store.totalStockUnits} total unit',
+                value: '${items.length} alat',
+                subtitle: '$totalUnits total unit',
                 accentColor: colorScheme.primary,
               ),
             ),
@@ -591,7 +725,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               child: MetricCard(
                 icon: Icons.check_box_outlined,
                 label: 'Stok Tersedia',
-                value: '${widget.store.totalAvailableUnits} unit',
+                value: '$availableUnits unit',
                 subtitle: 'Siap dipinjam',
                 accentColor: Colors.green.shade700,
               ),
@@ -605,7 +739,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               child: MetricCard(
                 icon: Icons.pending_actions,
                 label: 'Perlu Persetujuan',
-                value: '${widget.store.pendingCount}',
+                value: '${pendingList.length}',
                 subtitle: 'Status pending',
                 accentColor: Colors.orange.shade800,
               ),
@@ -615,17 +749,30 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               child: MetricCard(
                 icon: Icons.sync_alt,
                 label: 'Sedang Dipinjam',
-                value: '${widget.store.borrowedCount}',
-                subtitle: widget.store.overdueCount > 0
-                    ? '${widget.store.overdueCount} terlambat kembali'
+                value: '$borrowedUnits unit',
+                subtitle: overdueCount > 0
+                    ? '$overdueCount terlambat kembali'
                     : 'Semua tepat waktu',
-                accentColor: widget.store.overdueCount > 0
+                accentColor: overdueCount > 0
                     ? Colors.red.shade700
                     : Colors.indigo.shade700,
               ),
             ),
           ],
         ),
+        if (items.isEmpty) ...[
+          const SizedBox(height: 14),
+          EmptyStateView(
+            icon: Icons.inventory_2_outlined,
+            message:
+                'Koleksi items masih kosong. Isi data awal inventaris HMP Mikroptik agar aplikasi siap diuji.',
+            action: FilledButton.icon(
+              onPressed: _seeding ? null : _seedItems,
+              icon: const Icon(Icons.cloud_upload_outlined),
+              label: Text(_seeding ? 'Mengisi...' : 'Isi Data Awal'),
+            ),
+          ),
+        ],
         const SizedBox(height: 22),
         Row(
           children: [
@@ -708,8 +855,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  Widget _buildRequestsTab(BuildContext context) {
-    final borrowings = widget.store.borrowings.where((record) {
+  Widget _buildRequestsTab(
+    BuildContext context,
+    List<BorrowingRecord> allBorrowings,
+  ) {
+    final borrowings = allBorrowings.where((record) {
       return switch (_requestFilter) {
         _AdminRequestFilter.all => true,
         _AdminRequestFilter.pending => record.status == BorrowingStatus.pending,
@@ -744,15 +894,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         ),
         const SizedBox(height: 14),
         if (borrowings.isEmpty)
-          const Card(
-            elevation: 0,
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                'Tidak ada transaksi peminjaman pada kategori ini.',
-                textAlign: TextAlign.center,
-              ),
-            ),
+          const EmptyStateView(
+            icon: Icons.assignment_outlined,
+            message: 'Tidak ada transaksi peminjaman pada kategori ini.',
           )
         else
           ...borrowings.map(
@@ -768,17 +912,29 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  Widget _buildInventoryTab(BuildContext context) {
+  Widget _buildInventoryTab(
+    BuildContext context,
+    List<InventoryItem> allItems,
+    List<BorrowingRecord> borrowings,
+  ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final query = _inventorySearchController.text.trim().toLowerCase();
 
-    final items = widget.store.items.where((item) {
-      if (query.isEmpty) return true;
-      return item.namaAlat.toLowerCase().contains(query) ||
+    final items = allItems.where((item) {
+      final matchCategory =
+          _inventoryCategory == 'Semua' || item.kategori == _inventoryCategory;
+      final matchQuery = query.isEmpty ||
+          item.namaAlat.toLowerCase().contains(query) ||
           item.kategori.toLowerCase().contains(query) ||
           item.kondisi.toLowerCase().contains(query);
+      return matchCategory && matchQuery;
     }).toList();
+
+    final activeItemIds = borrowings
+        .where((b) => b.status.reservesStock)
+        .map((b) => b.itemId)
+        .toSet();
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -799,15 +955,42 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 ),
               ),
             ),
-            const SizedBox(width: 10),
-            FilledButton.icon(
-              onPressed: () => _showInventoryFormDialog(),
-              icon: const Icon(Icons.add),
-              label: const Text('Tambah'),
-            ),
           ],
         ),
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: ['Semua', ...kItemCategories].map((category) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: FilterChip(
+                  label: Text(category),
+                  selected: _inventoryCategory == category,
+                  onSelected: (_) =>
+                      setState(() => _inventoryCategory = category),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
         const SizedBox(height: 14),
+        if (items.isEmpty)
+          EmptyStateView(
+            icon: allItems.isEmpty
+                ? Icons.inventory_2_outlined
+                : Icons.search_off_rounded,
+            message: allItems.isEmpty
+                ? 'Belum ada alat. Tambahkan alat baru atau isi data awal.'
+                : 'Tidak ada alat yang cocok dengan pencarian/filter.',
+            action: allItems.isEmpty
+                ? FilledButton.icon(
+                    onPressed: _seeding ? null : _seedItems,
+                    icon: const Icon(Icons.cloud_upload_outlined),
+                    label: Text(_seeding ? 'Mengisi...' : 'Isi Data Awal'),
+                  )
+                : null,
+          ),
         ...items.map(
           (item) => Card(
             elevation: 0,
@@ -824,10 +1007,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      CircleAvatar(
-                        backgroundColor: colorScheme.primaryContainer,
-                        foregroundColor: colorScheme.onPrimaryContainer,
-                        child: Icon(categoryIcon(item.kategori)),
+                      ItemAvatar(
+                        kategori: item.kategori,
+                        imageUrl: item.imageUrl,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -855,6 +1037,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         tooltip: 'Edit alat',
                         icon: const Icon(Icons.edit_outlined),
                       ),
+                      IconButton(
+                        onPressed: () => _confirmDelete(item),
+                        tooltip: activeItemIds.contains(item.id)
+                            ? 'Masih dipinjam, tidak dapat dihapus'
+                            : 'Hapus alat',
+                        icon: Icon(
+                          Icons.delete_outline,
+                          color: activeItemIds.contains(item.id)
+                              ? colorScheme.outline
+                              : Colors.red.shade700,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -876,6 +1070,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ItemDetailScreen(
+                            itemId: item.id,
+                            user: widget.user,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.event_note_outlined, size: 18),
+                      label: const Text('Lihat Jadwal'),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -885,10 +1094,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  Widget _buildProfileTab(BuildContext context) {
+  Widget _buildProfileTab(BuildContext context, List<InventoryItem> items) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final admin = widget.store.adminUser;
+    final admin = widget.user;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -911,42 +1120,22 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  admin.name,
+                  admin.nama,
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  admin.email,
+                  'Pengelola Inventaris HMP Mikroptik',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    Chip(
-                      avatar: const Icon(Icons.verified_user_outlined, size: 16),
-                      label: Text('Peran: ${admin.role.label}'),
-                    ),
-                    Chip(
-                      avatar: Icon(
-                        widget.isFirebaseReady
-                            ? Icons.cloud_done_outlined
-                            : Icons.cloud_outlined,
-                        size: 16,
-                      ),
-                      label: Text(
-                        widget.isFirebaseReady
-                            ? 'Firebase Terhubung'
-                            : 'Mode Pratinjau',
-                      ),
-                    ),
-                  ],
+                Chip(
+                  avatar: const Icon(Icons.verified_user_outlined, size: 16),
+                  label: Text('Peran: ${admin.role.label}'),
                 ),
               ],
             ),
@@ -962,46 +1151,68 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           child: Column(
             children: [
               ListTile(
-                leading: const Icon(Icons.assignment_add),
-                title: const Text('Halaman Utama Peminjaman'),
-                subtitle: const Text('Buka tampilan peminjaman mahasiswa'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => BorrowingMainScreen(store: widget.store),
-                    ),
-                  );
-                },
+                leading: const Icon(Icons.person_outline),
+                title: const Text('Nama'),
+                subtitle: Text(admin.nama),
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.school_outlined),
-                title: const Text('Beralih ke Dashboard Mahasiswa'),
-                subtitle: const Text('Lihat tampilan sisi peminjam'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  Navigator.of(context).pushReplacement(
-                    MaterialPageRoute(
-                      builder: (_) => UserDashboardScreen(
-                        store: widget.store,
-                        isFirebaseReady: widget.isFirebaseReady,
-                      ),
-                    ),
-                  );
-                },
+                leading: const Icon(Icons.badge_outlined),
+                title: const Text('NIM'),
+                subtitle: Text(admin.nim),
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.home_outlined),
-                title: const Text('Kembali ke Beranda Awal'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  Navigator.of(context).popUntil((route) => route.isFirst);
-                },
+                leading: const Icon(Icons.email_outlined),
+                title: const Text('Email'),
+                subtitle: Text(admin.email),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.verified_user_outlined),
+                title: const Text('Peran'),
+                subtitle: Text(
+                  '${admin.role.label} (${admin.role.firestoreValue})',
+                ),
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: colorScheme.outlineVariant),
+          ),
+          child: ListTile(
+            leading: const Icon(Icons.cloud_upload_outlined),
+            title: const Text('Seeder Data Awal Inventaris'),
+            subtitle: Text(
+              items.isEmpty
+                  ? 'Koleksi items kosong — isi 6 alat awal HMP Mikroptik.'
+                  : 'Tambahkan alat awal yang belum ada (${items.length} alat saat ini).',
+            ),
+            trailing: _seeding
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chevron_right),
+            onTap: _seeding ? null : _seedItems,
+          ),
+        ),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: _confirmLogout,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.red.shade700,
+            side: BorderSide(color: Colors.red.shade200),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+          ),
+          icon: const Icon(Icons.logout),
+          label: const Text('Logout'),
         ),
       ],
     );
@@ -1055,7 +1266,7 @@ class _TransactionActionCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${record.namaPeminjam} • ${record.jumlah} unit',
+                        '${record.namaPeminjam} (${record.nim}) • ${record.jumlah} unit',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
@@ -1064,7 +1275,7 @@ class _TransactionActionCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                BorrowingStatusBadge(status: record.status),
+                BorrowingStatusBadge.fromRecord(record),
               ],
             ),
             const SizedBox(height: 8),
@@ -1093,7 +1304,7 @@ class _TransactionActionCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  'Terlambat dikembalikan (melewati ${formatDate(record.tanggalKembali)})',
+                  'Terlambat ${record.overdueDays} hari (batas ${formatDate(record.tanggalKembali)})',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: Colors.red.shade700,
                     fontWeight: FontWeight.w600,
