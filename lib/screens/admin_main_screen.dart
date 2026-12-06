@@ -6,6 +6,7 @@ import '../models/user_model.dart';
 import '../services/auth_service.dart';
 import '../services/borrow_service.dart';
 import '../services/item_service.dart';
+import '../theme/app_theme.dart';
 import '../utils/date_formatter.dart';
 import '../widgets/state_views.dart';
 import '../widgets/status_badge.dart';
@@ -570,7 +571,9 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_titles[_currentIndex])),
+      appBar: _currentIndex == 0
+          ? null
+          : AppBar(title: Text(_titles[_currentIndex])),
       body: SafeArea(
         child: StreamBuilder<List<InventoryItem>>(
           stream: _itemsStream,
@@ -645,10 +648,8 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     List<BorrowingRecord> borrowings,
   ) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     final admin = widget.user;
 
-    final totalUnits = items.fold(0, (sum, i) => sum + i.stokTotal);
     final availableUnits = items.fold(0, (sum, i) => sum + i.stokTersedia);
     final borrowedList =
         borrowings.where((b) => b.status == BorrowingStatus.borrowed).toList();
@@ -667,101 +668,275 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
         .toList();
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.md,
+        AppSpacing.lg,
+        AppSpacing.xl,
+      ),
       children: [
-        Card(
-          elevation: 0,
-          color: colorScheme.primaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: colorScheme.primary,
-                  foregroundColor: colorScheme.onPrimary,
-                  child: const Icon(Icons.admin_panel_settings_outlined),
+        // 1. Centered Page Header Frame with ADMIN ribbon
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            0,
+            AppSpacing.lg,
+            AppSpacing.lg,
+          ),
+          decoration: BoxDecoration(
+            color: AppColors.deepOlive,
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            border: Border.all(
+              color: AppColors.charcoalOlive.withValues(alpha: 0.30),
+            ),
+          ),
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 6,
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                decoration: BoxDecoration(
+                  color: AppColors.honeyGold,
+                  borderRadius: const BorderRadius.vertical(
+                    bottom: Radius.circular(AppRadius.lg),
+                  ),
+                  border: Border(
+                    bottom: BorderSide(
+                      color: AppColors.charcoalOlive.withValues(alpha: 0.30),
+                      width: 2,
+                    ),
+                  ),
+                ),
+                child: Text(
+                  'ADMIN',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: AppColors.onAccent,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'Dashboard Admin',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.headlineLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.onPrimary,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                '${admin.nama} · Kelola operasional inventaris SiMikro',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.onPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+
+        // 2. Operational Summary Frame (Layered Hierarchy)
+        Container(
+          decoration: BoxDecoration(
+            color: AppColors.warmLinen,
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            border: Border.all(color: AppColors.outlineVariant),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadius.md - 1),
+            child: Column(
+              children: [
+                IntrinsicHeight(
+                  child: Row(
                     children: [
-                      Text(
-                        'Dashboard Admin SiMikro',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: colorScheme.onPrimaryContainer,
+                      Expanded(
+                        child: Container(
+                          color: AppColors.sandBeige.withValues(alpha: 0.65),
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'PERLU TINDAKAN',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: AppColors.charcoalOlive,
+                                    ),
+                                  ),
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: const BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: AppColors.honeyGold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              Text(
+                                '${pendingList.length}'.padLeft(2, '0'),
+                                style: AppTheme.monoMetric,
+                              ),
+                              const SizedBox(height: AppSpacing.xs),
+                              Text(
+                                'Menunggu Persetujuan',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: AppColors.charcoalOlive,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${admin.nama} • Pengelola Inventaris HMP Mikroptik',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onPrimaryContainer,
+                      const VerticalDivider(
+                        width: 1,
+                        thickness: 1,
+                        color: AppColors.outlineVariant,
+                      ),
+                      Expanded(
+                        child: Container(
+                          color: AppColors.warmLinen,
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'SIRKULASI',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: AppColors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: overdueCount > 0
+                                          ? AppColors.error
+                                          : AppColors.deepOlive,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              Text(
+                                '$borrowedUnits'.padLeft(2, '0'),
+                                style: AppTheme.monoMetric,
+                              ),
+                              const SizedBox(height: AppSpacing.xs),
+                              Text(
+                                overdueCount > 0
+                                    ? '$overdueCount terlambat kembali'
+                                    : 'Sedang Dipinjam',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: overdueCount > 0
+                                      ? AppColors.error
+                                      : AppColors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
+                  ),
+                ),
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.sandBeige.withValues(alpha: 0.25),
+                    border: const Border(
+                      top: BorderSide(color: AppColors.outlineVariant),
+                    ),
+                  ),
+                  child: IntrinsicHeight(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.sm,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Jenis Inventaris',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: AppColors.onSurfaceVariant,
+                                  ),
+                                ),
+                                Text(
+                                  '${items.length}',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontFamily: 'monospace',
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const VerticalDivider(
+                          width: 1,
+                          thickness: 1,
+                          color: AppColors.outlineVariant,
+                        ),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.sm,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Stok Tersedia',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: AppColors.onSurfaceVariant,
+                                  ),
+                                ),
+                                Text(
+                                  '$availableUnits',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontFamily: 'monospace',
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Expanded(
-              child: MetricCard(
-                icon: Icons.category_outlined,
-                label: 'Total Inventaris',
-                value: '${items.length} alat',
-                subtitle: '$totalUnits total unit',
-                accentColor: colorScheme.primary,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: MetricCard(
-                icon: Icons.check_box_outlined,
-                label: 'Stok Tersedia',
-                value: '$availableUnits unit',
-                subtitle: 'Siap dipinjam',
-                accentColor: Colors.green.shade700,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: MetricCard(
-                icon: Icons.pending_actions,
-                label: 'Perlu Persetujuan',
-                value: '${pendingList.length}',
-                subtitle: 'Status pending',
-                accentColor: Colors.orange.shade800,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: MetricCard(
-                icon: Icons.sync_alt,
-                label: 'Sedang Dipinjam',
-                value: '$borrowedUnits unit',
-                subtitle: overdueCount > 0
-                    ? '$overdueCount terlambat kembali'
-                    : 'Semua tepat waktu',
-                accentColor: overdueCount > 0
-                    ? Colors.red.shade700
-                    : Colors.indigo.shade700,
-              ),
-            ),
-          ],
-        ),
+
         if (items.isEmpty) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: AppSpacing.lg),
           EmptyStateView(
             icon: Icons.inventory_2_outlined,
             message:
@@ -773,15 +948,16 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             ),
           ),
         ],
-        const SizedBox(height: 22),
+        const SizedBox(height: AppSpacing.lg),
+
+        // 3. Pending Borrowing Requests
         Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Expanded(
-              child: Text(
-                'Menunggu Persetujuan (${pendingList.length})',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+            Text(
+              'MENUNGGU PERSETUJUAN (${pendingList.length})',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: AppColors.onSurfaceVariant,
               ),
             ),
             TextButton(
@@ -793,13 +969,20 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: AppSpacing.xs),
         if (pendingList.isEmpty)
-          const Card(
-            elevation: 0,
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Tidak ada pengajuan yang menunggu persetujuan.'),
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              color: AppColors.warmLinen,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: AppColors.outlineVariant),
+            ),
+            child: Text(
+              'Tidak ada pengajuan yang menunggu persetujuan.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: AppColors.onSurfaceVariant,
+              ),
             ),
           )
         else
@@ -812,15 +995,16 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
               onReturn: () => _showReturnDialog(record),
             ),
           ),
-        const SizedBox(height: 16),
+        const SizedBox(height: AppSpacing.lg),
+
+        // 4. Serah Terima & Pengembalian
         Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Expanded(
-              child: Text(
-                'Serah Terima & Pengembalian (${activeHandoverList.length})',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+            Text(
+              'SERAH TERIMA & PENGEMBALIAN (${activeHandoverList.length})',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: AppColors.onSurfaceVariant,
               ),
             ),
             TextButton(
@@ -832,13 +1016,20 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: AppSpacing.xs),
         if (activeHandoverList.isEmpty)
-          const Card(
-            elevation: 0,
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Belum ada serah terima atau pengembalian aktif.'),
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              color: AppColors.warmLinen,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: AppColors.outlineVariant),
+            ),
+            child: Text(
+              'Belum ada serah terima atau pengembalian aktif.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: AppColors.onSurfaceVariant,
+              ),
             ),
           )
         else

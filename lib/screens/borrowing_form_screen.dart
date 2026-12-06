@@ -5,6 +5,7 @@ import '../models/item_model.dart';
 import '../models/user_model.dart';
 import '../services/borrow_service.dart';
 import '../services/item_service.dart';
+import '../theme/app_theme.dart';
 import '../utils/borrow_rules.dart';
 import '../utils/date_formatter.dart';
 import '../widgets/state_views.dart';
@@ -118,11 +119,9 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     final student = widget.user;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Form Peminjaman')),
       body: SafeArea(
         child: StreamBuilder<List<InventoryItem>>(
           stream: _itemsStream,
@@ -136,7 +135,7 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
             final items = itemSnap.data ?? const <InventoryItem>[];
             if (items.isEmpty) {
               return const Padding(
-                padding: EdgeInsets.all(20),
+                padding: EdgeInsets.all(AppSpacing.lg),
                 child: EmptyStateView(
                   icon: Icons.inventory_2_outlined,
                   message: 'Belum ada alat yang dapat dipinjam.',
@@ -181,192 +180,356 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                 final scheduleLoading =
                     scheduleSnap.connectionState == ConnectionState.waiting;
 
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Card(
-                      elevation: 0,
-                      color: colorScheme.surfaceContainerLow,
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: colorScheme.primaryContainer,
-                          foregroundColor: colorScheme.onPrimaryContainer,
-                          child: const Icon(Icons.person_outline),
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.md,
+                    AppSpacing.lg,
+                    AppSpacing.xl,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // 1. Contextual Header Frame
+                      _FormHeader(
+                        itemName: item.namaAlat.toUpperCase(),
+                        onBack: () => Navigator.of(context).pop(),
+                      ),
+                      const SizedBox(height: AppSpacing.lg),
+
+                      // 2. Selected Item Summary Frame
+                      Container(
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        decoration: BoxDecoration(
+                          color: AppColors.sandBeige.withValues(alpha: 0.30),
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          border: Border.all(color: AppColors.outlineVariant),
                         ),
-                        title: Text(student.nama),
-                        subtitle: Text('NIM ${student.nim} • ${student.email}'),
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('item-${item.id}'),
-                      initialValue: item.id,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Pilih Alat Inventaris',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.inventory_2_outlined),
-                      ),
-                      items: items
-                          .map(
-                            (option) => DropdownMenuItem<String>(
-                              value: option.id,
-                              child: Text(
-                                '${option.namaAlat} (Tersedia ${option.stokTersedia}/${option.stokTotal})',
-                                overflow: TextOverflow.ellipsis,
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                color: AppColors.warmLinen,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.sm),
+                                border: Border.all(
+                                  color: AppColors.outlineVariant
+                                      .withValues(alpha: 0.60),
+                                ),
+                              ),
+                              child: ClipRRect(
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.sm),
+                                child: item.imageUrl != null &&
+                                        item.imageUrl!.trim().isNotEmpty
+                                    ? Image.network(
+                                        item.imageUrl!,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => Center(
+                                          child: ItemAvatar(
+                                            kategori: item.kategori,
+                                            imageUrl: null,
+                                          ),
+                                        ),
+                                      )
+                                    : Center(
+                                        child: ItemAvatar(
+                                          kategori: item.kategori,
+                                          imageUrl: null,
+                                        ),
+                                      ),
                               ),
                             ),
-                          )
-                          .toList(),
-                      onChanged: (value) {
-                        if (value == null) return;
-                        setState(() => _selectItem(value));
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    _SelectedItemInfo(item: item),
-                    const SizedBox(height: 18),
-                    Text(
-                      'Jumlah Peminjaman',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: colorScheme.outlineVariant),
-                      ),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            onPressed: _jumlah > 1
-                                ? () => setState(() => _jumlah--)
-                                : null,
-                            icon: const Icon(Icons.remove_circle_outline),
-                            tooltip: 'Kurangi jumlah',
-                          ),
-                          Expanded(
-                            child: Text(
-                              '$_jumlah unit',
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
+                            const SizedBox(width: AppSpacing.md),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.namaAlat,
+                                    style: theme.textTheme.titleMedium?.copyWith(
+                                      color: AppColors.charcoalOlive,
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.xs),
+                                  Text(
+                                    '${item.kategori} · Maksimal ${item.stokTersedia} unit tersedia',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: AppColors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-                          IconButton(
-                            onPressed: _jumlah < maxStepper
-                                ? () => setState(() => _jumlah++)
-                                : null,
-                            icon: const Icon(Icons.add_circle_outline),
-                            tooltip: 'Tambah jumlah',
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      maxStepper > 0
-                          ? 'Batas 1 - $maxStepper unit (stok tersedia).'
-                          : 'Stok alat ini sedang habis.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    Text(
-                      'Jadwal Peminjaman',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _DateFieldCard(
-                            label: 'Tanggal Pinjam',
-                            value: formatDate(_tanggalPinjam),
-                            onTap: () => _pickDate(isStart: true),
+                      const SizedBox(height: AppSpacing.lg),
+
+                      // 3. Borrowing Form Frame
+                      Container(
+                        padding: const EdgeInsets.all(AppSpacing.lg),
+                        decoration: BoxDecoration(
+                          color: AppColors.warmLinen,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          border: Border.all(color: AppColors.outlineVariant),
+                        ),
+                        child: Form(
+                          key: _formKey,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Peminjam ringkas
+                              Text(
+                                'PEMINJAM: ${student.nama.toUpperCase()} (${student.nim})',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: AppColors.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.md),
+
+                              // Pilih Alat
+                              DropdownButtonFormField<String>(
+                                key: ValueKey('item-${item.id}'),
+                                initialValue: item.id,
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  labelText: 'Alat Inventaris',
+                                  border: OutlineInputBorder(
+                                    borderRadius:
+                                        BorderRadius.circular(AppRadius.sm),
+                                  ),
+                                ),
+                                items: items
+                                    .map(
+                                      (option) => DropdownMenuItem<String>(
+                                        value: option.id,
+                                        child: Text(
+                                          '${option.namaAlat} (${option.stokTersedia}/${option.stokTotal})',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (value) {
+                                  if (value == null) return;
+                                  setState(() => _selectItem(value));
+                                },
+                              ),
+                              const SizedBox(height: AppSpacing.md),
+
+                              // Jumlah Unit Stepper
+                              Text(
+                                'Jumlah Unit',
+                                style: theme.textTheme.labelLarge,
+                              ),
+                              const SizedBox(height: AppSpacing.xs),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Container(
+                                    decoration: BoxDecoration(
+                                      color: AppColors.warmLinen,
+                                      borderRadius:
+                                          BorderRadius.circular(AppRadius.sm),
+                                      border: Border.all(
+                                        color: AppColors.outlineVariant,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        InkWell(
+                                          onTap: _jumlah > 1
+                                              ? () => setState(() => _jumlah--)
+                                              : null,
+                                          child: Container(
+                                            width: 40,
+                                            height: 40,
+                                            decoration: const BoxDecoration(
+                                              border: Border(
+                                                right: BorderSide(
+                                                  color:
+                                                      AppColors.outlineVariant,
+                                                ),
+                                              ),
+                                            ),
+                                            child: Icon(
+                                              Icons.remove,
+                                              size: 18,
+                                              color: _jumlah > 1
+                                                  ? AppColors.charcoalOlive
+                                                  : AppColors.outlineVariant,
+                                            ),
+                                          ),
+                                        ),
+                                        SizedBox(
+                                          width: 56,
+                                          child: Text(
+                                            '$_jumlah',
+                                            textAlign: TextAlign.center,
+                                            style: theme.textTheme.titleMedium
+                                                ?.copyWith(
+                                              fontFamily: 'monospace',
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        InkWell(
+                                          onTap: _jumlah < maxStepper
+                                              ? () => setState(() => _jumlah++)
+                                              : null,
+                                          child: Container(
+                                            width: 40,
+                                            height: 40,
+                                            decoration: const BoxDecoration(
+                                              border: Border(
+                                                left: BorderSide(
+                                                  color:
+                                                      AppColors.outlineVariant,
+                                                ),
+                                              ),
+                                            ),
+                                            child: Icon(
+                                              Icons.add,
+                                              size: 18,
+                                              color: _jumlah < maxStepper
+                                                  ? AppColors.charcoalOlive
+                                                  : AppColors.outlineVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Text(
+                                    'Stok: $maxStepper unit',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontFamily: 'monospace',
+                                      color: AppColors.onSurfaceVariant,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: AppSpacing.md),
+
+                              // Tanggal Mulai & Tanggal Kembali
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _DateFieldCard(
+                                      label: 'Tanggal Mulai',
+                                      value: formatDate(_tanggalPinjam),
+                                      onTap: () => _pickDate(isStart: true),
+                                    ),
+                                  ),
+                                  const SizedBox(width: AppSpacing.md),
+                                  Expanded(
+                                    child: _DateFieldCard(
+                                      label: 'Tanggal Kembali',
+                                      value: formatDate(_tanggalKembali),
+                                      onTap: () => _pickDate(isStart: false),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: AppSpacing.md),
+
+                              // Availability Banner
+                              if (scheduleLoading)
+                                const LinearProgressIndicator()
+                              else if (scheduleSnap.hasError)
+                                _ScheduleStatusBanner(
+                                  result: ScheduleCheckResult(
+                                    isValid: true,
+                                    message:
+                                        'Jadwal lain belum dapat dimuat. Validasi bentrok tetap dilakukan saat pengajuan dikirim.',
+                                    reservedOnRange: 0,
+                                    maxAvailableForRange: item.stokTersedia,
+                                  ),
+                                )
+                              else
+                                _ScheduleStatusBanner(result: scheduleCheck),
+                              const SizedBox(height: AppSpacing.md),
+
+                              // Keperluan Peminjaman
+                              Text(
+                                'Keperluan Peminjaman',
+                                style: theme.textTheme.labelLarge,
+                              ),
+                              const SizedBox(height: AppSpacing.xs),
+                              TextFormField(
+                                controller: _reasonController,
+                                maxLines: 3,
+                                textInputAction: TextInputAction.newline,
+                                decoration: InputDecoration(
+                                  hintText:
+                                      'Contoh: Rapat Kerja Himpunan atau praktikum HMP Mikroptik',
+                                  border: OutlineInputBorder(
+                                    borderRadius:
+                                        BorderRadius.circular(AppRadius.sm),
+                                  ),
+                                ),
+                                validator: (value) {
+                                  if (value == null ||
+                                      value.trim().length < 5) {
+                                    return 'Jelaskan alasan peminjaman minimal 5 karakter.';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: AppSpacing.lg),
+
+                              // Submit Button
+                              FilledButton(
+                                onPressed: (scheduleCheck.isValid ||
+                                            scheduleSnap.hasError) &&
+                                        !_submitting &&
+                                        maxStepper > 0
+                                    ? _submit
+                                    : null,
+                                style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.lg,
+                                    vertical: AppSpacing.md,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius:
+                                        BorderRadius.circular(AppRadius.sm),
+                                  ),
+                                ),
+                                child: _submitting
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: AppColors.onPrimary,
+                                        ),
+                                      )
+                                    : Text(
+                                        'Kirim Pengajuan',
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(
+                                          color: AppColors.onPrimary,
+                                        ),
+                                      ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _DateFieldCard(
-                            label: 'Tanggal Kembali',
-                            value: formatDate(_tanggalKembali),
-                            onTap: () => _pickDate(isStart: false),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    if (scheduleLoading)
-                      const LinearProgressIndicator()
-                    else if (scheduleSnap.hasError)
-                      _ScheduleStatusBanner(
-                        result: ScheduleCheckResult(
-                          isValid: true,
-                          message:
-                              'Jadwal lain belum dapat dimuat. Validasi bentrok tetap dilakukan saat pengajuan dikirim.',
-                          reservedOnRange: 0,
-                          maxAvailableForRange: item.stokTersedia,
-                        ),
-                      )
-                    else
-                      _ScheduleStatusBanner(result: scheduleCheck),
-                    const SizedBox(height: 18),
-                    TextFormField(
-                      controller: _reasonController,
-                      maxLines: 3,
-                      textInputAction: TextInputAction.newline,
-                      decoration: const InputDecoration(
-                        labelText: 'Alasan / Tujuan Peminjaman',
-                        hintText:
-                            'Contoh: Digunakan untuk seminar atau praktikum HMP Mikroptik',
-                        border: OutlineInputBorder(),
-                        alignLabelWithHint: true,
                       ),
-                      validator: (value) {
-                        if (value == null || value.trim().length < 5) {
-                          return 'Jelaskan alasan peminjaman minimal 5 karakter.';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 24),
-                    FilledButton.icon(
-                      onPressed: (scheduleCheck.isValid ||
-                                  scheduleSnap.hasError) &&
-                              !_submitting &&
-                              maxStepper > 0
-                          ? _submit
-                          : null,
-                      icon: _submitting
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.send_outlined),
-                      label: Text(
-                        _submitting ? 'Mengirim...' : 'Ajukan Peminjaman',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
+                    ],
+                  ),
+                );
               },
             );
           },
@@ -376,40 +539,70 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
   }
 }
 
-class _SelectedItemInfo extends StatelessWidget {
-  const _SelectedItemInfo({required this.item});
+class _FormHeader extends StatelessWidget {
+  const _FormHeader({required this.itemName, required this.onBack});
 
-  final InventoryItem item;
+  final String itemName;
+  final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.outlineVariant),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.md,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      decoration: BoxDecoration(
+        color: AppColors.deepOlive,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(
+          color: AppColors.charcoalOlive.withValues(alpha: 0.30),
+        ),
+      ),
+      child: Row(
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              StockBadge(
-                tersedia: item.stokTersedia,
-                total: item.stokTotal,
+          InkWell(
+            onTap: onBack,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                border: Border.all(
+                  color: AppColors.onPrimary.withValues(alpha: 0.30),
+                ),
               ),
-              ConditionBadge(kondisi: item.kondisi),
-            ],
+              child: const Icon(
+                Icons.arrow_back,
+                size: 18,
+                color: AppColors.onPrimary,
+              ),
+            ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            '${item.kategori} • ${item.deskripsi}',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Formulir Peminjaman',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: AppColors.onPrimary,
+                    height: 1.1,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  itemName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: AppColors.onPrimary,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -432,17 +625,45 @@ class _DateFieldCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: InputDecorator(
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-          suffixIcon: const Icon(Icons.calendar_today_outlined, size: 18),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.labelLarge),
+        const SizedBox(height: AppSpacing.xs),
+        InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: 10,
+            ),
+            decoration: BoxDecoration(
+              color: AppColors.warmLinen,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              border: Border.all(color: AppColors.outlineVariant),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    value,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.charcoalOlive,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                const Icon(
+                  Icons.calendar_today_outlined,
+                  size: 16,
+                  color: AppColors.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
         ),
-        child: Text(value, style: theme.textTheme.bodyMedium),
-      ),
+      ],
     );
   }
 }
@@ -454,28 +675,44 @@ class _ScheduleStatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color =
-        result.isValid ? Colors.green.shade700 : Colors.red.shade700;
-    final icon =
-        result.isValid ? Icons.event_available : Icons.event_busy_outlined;
+    final isValid = result.isValid;
+    final bgColor = isValid
+        ? AppColors.primaryContainer.withValues(alpha: 0.60)
+        : AppColors.error.withValues(alpha: 0.10);
+    final dotColor = isValid ? AppColors.deepOlive : AppColors.error;
+    final textColor =
+        isValid ? AppColors.onPrimaryContainer : AppColors.error;
 
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
+        color: bgColor,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(
+          color: isValid ? AppColors.outlineVariant : AppColors.error,
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 20, color: color),
-          const SizedBox(width: 10),
+          Container(
+            width: 8,
+            height: 8,
+            margin: const EdgeInsets.only(top: 5),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: dotColor,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
               result.message,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: color,
+                color: textColor,
                 fontWeight: FontWeight.w500,
               ),
             ),

@@ -69,13 +69,7 @@ class _BorrowingMainScreenState extends State<BorrowingMainScreen> {
                 return InventoryCatalogView(
                   items: items,
                   user: widget.user,
-                  header: BorrowingHeroCard(
-                    totalItemTypes: items.length,
-                    totalAvailableUnits:
-                        items.fold(0, (sum, i) => sum + i.stokTersedia),
-                    pendingCount: pending,
-                    onQuickBorrow: _openBorrowForm,
-                  ),
+                  showHeader: false,
                 );
               },
             );
