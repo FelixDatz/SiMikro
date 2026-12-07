@@ -11,6 +11,16 @@ const kItemCategories = ['Audio & Visual', 'Dokumentasi', 'Perlengkapan'];
 /// Kondisi alat yang valid.
 const kItemConditions = ['Baik', 'Rusak Ringan', 'Rusak'];
 
+/// Peta aset foto bawaan untuk inventaris awal HMP Mikroptik.
+const kDefaultItemImages = <String, String>{
+  'proyektor epson eb-x500': 'assets/images/proyektor_epson.jpg',
+  'kamera canon eos m50': 'assets/images/kamera_canon_m50.jpg',
+  'tripod takara eco-193a': 'assets/images/tripod_takara.jpg',
+  'mikrofon wireless shure': 'assets/images/mikrofon_shure.jpg',
+  'sound system portabel': 'assets/images/sound_system_portabel.jpg',
+  'kabel rol 15m': 'assets/images/kabel_rol_15m.jpg',
+};
+
 /// Entri jadwal publik anonim di `items/{item_id}.active_schedules`
 /// (tanpa data pribadi peminjam).
 class ItemScheduleEntry {
@@ -111,7 +121,14 @@ class InventoryItem {
 
   bool get isAvailable => stokTersedia > 0 && stokLayak > 0;
 
-  bool get hasImage => imageUrl != null && imageUrl!.trim().isNotEmpty;
+  /// Mengembalikan `imageUrl` dari Firestore atau fallback foto aset bawaan.
+  String? get resolvedImageUrl {
+    final raw = imageUrl?.trim() ?? '';
+    if (raw.isNotEmpty) return raw;
+    return kDefaultItemImages[namaAlat.trim().toLowerCase()];
+  }
+
+  bool get hasImage => resolvedImageUrl != null;
 
   int get stokDipinjam => (stokLayak - stokTersedia).clamp(0, stokLayak);
 

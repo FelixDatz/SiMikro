@@ -161,7 +161,7 @@ class _AdminInventoryTabState extends State<AdminInventoryTab> {
                           children: [
                             ItemAvatar(
                               kategori: item.kategori,
-                              imageUrl: item.imageUrl,
+                              imageUrl: item.resolvedImageUrl,
                             ),
                             const SizedBox(width: AppSpacing.md),
                             Expanded(

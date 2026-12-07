@@ -19,6 +19,7 @@ class ItemService {
   static bool isValidImageUrl(String? url) {
     final text = url?.trim() ?? '';
     if (text.isEmpty) return true;
+    if (text.startsWith('assets/')) return true;
     final uri = Uri.tryParse(text);
     if (uri == null) return false;
     final isHttp = uri.isScheme('http') || uri.isScheme('https');
@@ -166,33 +167,46 @@ class ItemService {
   }
 
   /// SEEDER: mengisi inventaris awal HMP Mikroptik. Item yang namanya sudah
-  /// ada (dan tidak diarsipkan) dilewati sehingga aman dijalankan berulang kali.
+  /// ada (dan tidak diarsipkan) dilewati, sekaligus melengkapi `image_url`
+  /// bawaan jika sebelumnya masih kosong.
   Future<int> seedInitialItems() async {
     final existing = await _items.get();
-    final names = existing.docs
-        .map(InventoryItem.fromDoc)
-        .where((item) => !item.isArchived)
-        .map((item) => item.namaAlat.toLowerCase())
-        .toSet();
+    final existingByName = <String, InventoryItem>{};
+    for (final doc in existing.docs) {
+      final item = InventoryItem.fromDoc(doc);
+      if (!item.isArchived) {
+        existingByName[item.namaAlat.toLowerCase()] = item;
+      }
+    }
 
     final batch = _db.batch();
     var added = 0;
+    var updatedImages = 0;
     for (final seed in _seedData) {
-      if (names.contains((seed['nama_alat'] as String).toLowerCase())) {
+      final key = (seed['nama_alat'] as String).toLowerCase();
+      final match = existingByName[key];
+      if (match != null) {
+        final rawImg = match.imageUrl?.trim() ?? '';
+        if (rawImg.isEmpty && seed['image_url'] != null) {
+          batch.update(_items.doc(match.id), {
+            'image_url': seed['image_url'],
+            'updated_at': FieldValue.serverTimestamp(),
+          });
+          updatedImages++;
+        }
         continue;
       }
       batch.set(_items.doc(), {
         ...seed,
         'stok_tersedia': seed['stok_total'],
         'stok_rusak': 0,
-        'image_url': null,
         'is_archived': false,
         'created_at': FieldValue.serverTimestamp(),
         'updated_at': FieldValue.serverTimestamp(),
       });
       added++;
     }
-    if (added > 0) await batch.commit();
+    if (added > 0 || updatedImages > 0) await batch.commit();
     return added;
   }
 
@@ -204,6 +218,7 @@ class ItemService {
           'Proyektor XGA 3600 lumens lengkap dengan kabel HDMI, VGA, dan tas pembawa.',
       'stok_total': 3,
       'kondisi': 'Baik',
+      'image_url': 'assets/images/proyektor_epson.jpg',
     },
     {
       'nama_alat': 'Kamera Canon EOS M50',
@@ -212,6 +227,7 @@ class ItemService {
           'Kamera mirrorless lensa kit 15-45mm, baterai cadangan, dan memori 64GB.',
       'stok_total': 2,
       'kondisi': 'Baik',
+      'image_url': 'assets/images/kamera_canon_m50.jpg',
     },
     {
       'nama_alat': 'Tripod Takara Eco-193A',
@@ -220,6 +236,7 @@ class ItemService {
           'Tripod aluminium tinggi maksimal 140 cm dengan quick release plate.',
       'stok_total': 4,
       'kondisi': 'Baik',
+      'image_url': 'assets/images/tripod_takara.jpg',
     },
     {
       'nama_alat': 'Mikrofon Wireless Shure',
@@ -228,6 +245,7 @@ class ItemService {
           'Set mikrofon nirkabel dual-channel UHF beserta receiver dan adaptor daya.',
       'stok_total': 4,
       'kondisi': 'Baik',
+      'image_url': 'assets/images/mikrofon_shure.jpg',
     },
     {
       'nama_alat': 'Sound System Portabel',
@@ -236,6 +254,7 @@ class ItemService {
           'Speaker aktif portabel 15 inci dengan baterai internal untuk seminar dan kegiatan outdoor.',
       'stok_total': 2,
       'kondisi': 'Baik',
+      'image_url': 'assets/images/sound_system_portabel.jpg',
     },
     {
       'nama_alat': 'Kabel Rol 15M',
@@ -244,6 +263,7 @@ class ItemService {
           'Kabel rol 15 meter 4 lubang stopkontak dengan pengaman beban lebih.',
       'stok_total': 5,
       'kondisi': 'Baik',
+      'image_url': 'assets/images/kabel_rol_15m.jpg',
     },
   ];
 

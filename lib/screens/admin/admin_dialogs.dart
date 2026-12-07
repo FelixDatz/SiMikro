@@ -496,12 +496,12 @@ class _InventoryFormDialogState extends State<_InventoryFormDialog> {
                 controller: _imageController,
                 keyboardType: TextInputType.url,
                 decoration: const InputDecoration(
-                  labelText: 'URL Gambar (opsional)',
-                  hintText: 'https://...',
+                  labelText: 'URL / Aset Gambar (opsional)',
+                  hintText: 'https://... atau assets/images/...',
                 ),
                 validator: (v) {
                   if (!ItemService.isValidImageUrl(v)) {
-                    return 'Gunakan URL http:// atau https:// yang valid.';
+                    return 'Gunakan URL http(s):// atau path assets/ yang valid.';
                   }
                   return null;
                 },

@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:simikro/models/item_model.dart';
+import 'package:simikro/services/item_service.dart';
 import 'package:simikro/utils/borrow_rules.dart';
 import 'package:simikro/utils/date_formatter.dart';
 
@@ -249,6 +251,40 @@ void main() {
       expect(isApprovedExpired(day(0), day(1)), isTrue);
       expect(isApprovedExpired(day(1), day(1)), isFalse);
       expect(isApprovedExpired(day(2), day(1)), isFalse);
+    });
+  });
+
+  group('aset foto katalog', () {
+    test('fallback foto aset bawaan resolvedImageUrl untuk 6 alat awal', () {
+      final camera = InventoryItem.fromMap('cam1', {
+        'nama_alat': 'Kamera Canon EOS M50',
+        'kategori': 'Dokumentasi',
+        'deskripsi': 'Kamera',
+        'stok_total': 2,
+        'stok_tersedia': 2,
+        'kondisi': 'Baik',
+        'image_url': null,
+      });
+      expect(camera.resolvedImageUrl, 'assets/images/kamera_canon_m50.jpg');
+      expect(camera.hasImage, isTrue);
+
+      final custom = InventoryItem.fromMap('cam2', {
+        'nama_alat': 'Kamera Canon EOS M50',
+        'kategori': 'Dokumentasi',
+        'deskripsi': 'Kamera',
+        'stok_total': 2,
+        'stok_tersedia': 2,
+        'kondisi': 'Baik',
+        'image_url': 'https://example.com/custom.jpg',
+      });
+      expect(custom.resolvedImageUrl, 'https://example.com/custom.jpg');
+    });
+
+    test('validasi imageUrl menerima https, aset lokal, dan menolak skema aneh', () {
+      expect(ItemService.isValidImageUrl(''), isTrue);
+      expect(ItemService.isValidImageUrl('assets/images/kabel_rol_15m.jpg'), isTrue);
+      expect(ItemService.isValidImageUrl('https://example.com/a.jpg'), isTrue);
+      expect(ItemService.isValidImageUrl('ftp://example.com/a.jpg'), isFalse);
     });
   });
 }
