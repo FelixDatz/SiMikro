@@ -233,5 +233,22 @@ void main() {
       expect(utc.day, 10);
       expect(utc.hour, 12);
     });
+
+    test('evaluatePendingQuota membatasi pengajuan menunggu maksimal 3', () {
+      final ok = evaluatePendingQuota(2);
+      expect(ok.isAllowed, isTrue);
+      expect(ok.currentPending, 2);
+      expect(ok.maxPending, kMaxPendingBorrowingsPerUser);
+
+      final blocked = evaluatePendingQuota(3);
+      expect(blocked.isAllowed, isFalse);
+      expect(blocked.message, contains('Batas maksimal 3'));
+    });
+
+    test('isApprovedExpired mendeteksi jadwal disetujui yang lewat tanggal kembali', () {
+      expect(isApprovedExpired(day(0), day(1)), isTrue);
+      expect(isApprovedExpired(day(1), day(1)), isFalse);
+      expect(isApprovedExpired(day(2), day(1)), isFalse);
+    });
   });
 }

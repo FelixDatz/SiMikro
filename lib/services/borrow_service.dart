@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../models/borrow_model.dart';
 import '../models/item_model.dart';
@@ -11,6 +14,9 @@ class BorrowService {
   BorrowService({FirebaseFirestore? firestore})
       : _db = firestore ?? FirebaseFirestore.instance;
 
+  static const int defaultStudentPageSize = 20;
+  static const int defaultAdminPageSize = 25;
+
   final FirebaseFirestore _db;
 
   CollectionReference<Map<String, dynamic>> get _borrowings =>
@@ -19,28 +25,130 @@ class BorrowService {
   CollectionReference<Map<String, dynamic>> get _items =>
       _db.collection('items');
 
+  bool _isMissingIndexError(Object error) {
+    if (error is FirebaseException && error.code == 'failed-precondition') {
+      return true;
+    }
+    final text = error.toString().toLowerCase();
+    return text.contains('failed-precondition') ||
+        text.contains('requires an index');
+  }
+
   List<BorrowingRecord> _sortNewest(QuerySnapshot<Map<String, dynamic>> snap) {
     final list = snap.docs.map(BorrowingRecord.fromDoc).toList();
     list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return list;
   }
 
-  /// READ (mahasiswa): peminjaman milik user, terbaru di atas.
-  /// Pengurutan `created_at desc` dilakukan di sisi klien supaya tidak
-  /// memerlukan composite index (user_id + created_at) di Firestore.
-  Stream<List<BorrowingRecord>> userBorrowingsStream(String uid) {
-    return _borrowings
-        .where('user_id', isEqualTo: uid)
-        .snapshots()
-        .map(_sortNewest);
+  Stream<T> _withIndexFallback<T>({
+    required Stream<T> Function() indexedStream,
+    required Stream<T> Function() fallbackStream,
+  }) {
+    late final StreamController<T> controller;
+    StreamSubscription<T>? activeSub;
+    var switchedToFallback = false;
+
+    void listenFallback() {
+      activeSub = fallbackStream().listen(
+        (data) {
+          if (!controller.isClosed) controller.add(data);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!controller.isClosed) controller.addError(error, stackTrace);
+        },
+        onDone: () {
+          if (!controller.isClosed) controller.close();
+        },
+      );
+    }
+
+    controller = StreamController<T>(
+      onListen: () {
+        activeSub = indexedStream().listen(
+          (data) {
+            if (!controller.isClosed) controller.add(data);
+          },
+          onError: (Object error, StackTrace stackTrace) async {
+            if (!switchedToFallback && _isMissingIndexError(error)) {
+              switchedToFallback = true;
+              debugPrint(
+                'Indeks Firestore belum tersedia, beralih ke fallback klien: $error',
+              );
+              await activeSub?.cancel();
+              if (!controller.isClosed) {
+                listenFallback();
+              }
+              return;
+            }
+            if (!controller.isClosed) controller.addError(error, stackTrace);
+          },
+          onDone: () {
+            if (!switchedToFallback && !controller.isClosed) {
+              controller.close();
+            }
+          },
+        );
+      },
+      onCancel: () => activeSub?.cancel(),
+    );
+
+    return controller.stream;
   }
 
-  /// READ (admin): seluruh peminjaman, terbaru di atas.
-  Stream<List<BorrowingRecord>> allBorrowingsStream() {
+  /// READ (mahasiswa): peminjaman milik user, terpaginasi terbaru di atas.
+  /// Memakai fallback pengurutan klien jika indeks komposit belum di-deploy.
+  Stream<List<BorrowingRecord>> userBorrowingsStream(
+    String uid, {
+    int limit = defaultStudentPageSize,
+  }) {
+    return _withIndexFallback(
+      indexedStream: () => _borrowings
+          .where('user_id', isEqualTo: uid)
+          .orderBy('created_at', descending: true)
+          .limit(limit)
+          .snapshots()
+          .map((snap) => snap.docs.map(BorrowingRecord.fromDoc).toList()),
+      fallbackStream: () => _borrowings
+          .where('user_id', isEqualTo: uid)
+          .limit(limit)
+          .snapshots()
+          .map(_sortNewest),
+    );
+  }
+
+  /// READ (admin): seluruh peminjaman, terpaginasi terbaru di atas.
+  Stream<List<BorrowingRecord>> allBorrowingsStream({
+    int limit = defaultAdminPageSize,
+  }) {
     return _borrowings
         .orderBy('created_at', descending: true)
+        .limit(limit)
         .snapshots()
         .map((snap) => snap.docs.map(BorrowingRecord.fromDoc).toList());
+  }
+
+  /// READ (mahasiswa): jumlah pengajuan berstatus `pending` secara real-time.
+  /// Memakai fallback filter klien jika indeks komposit belum di-deploy.
+  Stream<int> userPendingCountStream(String uid) {
+    return _withIndexFallback(
+      indexedStream: () => _borrowings
+          .where('user_id', isEqualTo: uid)
+          .where('status', isEqualTo: BorrowingStatus.pending.firestoreValue)
+          .snapshots()
+          .map((snap) => snap.docs.length),
+      fallbackStream: () => _borrowings
+          .where('user_id', isEqualTo: uid)
+          .snapshots()
+          .map(
+            (snap) => snap.docs
+                .where(
+                  (d) =>
+                      d.data()['status'] ==
+                      BorrowingStatus.pending.firestoreValue,
+                )
+                .length,
+          ),
+    );
   }
 
   /// READ: jadwal aktif (approved/borrowed) suatu alat dari `items/{itemId}`
@@ -84,7 +192,7 @@ class BorrowService {
     );
   }
 
-  /// CREATE: pengajuan baru berstatus `pending` setelah semua validasi lolos.
+  /// CREATE: pengajuan baru berstatus `pending` setelah semua validasi & kuota lolos.
   Future<void> createBorrowing({
     required UserModel user,
     required String itemId,
@@ -92,11 +200,36 @@ class BorrowService {
     required DateTime tanggalPinjam,
     required DateTime tanggalKembali,
     required String alasan,
+    int maxPending = kMaxPendingBorrowingsPerUser,
   }) async {
     final reason = alasan.trim();
     if (reason.length < 5) {
       throw const BorrowFailure('Alasan peminjaman minimal 5 karakter.');
     }
+
+    int pendingCount;
+    try {
+      final pendingSnap = await _borrowings
+          .where('user_id', isEqualTo: user.id)
+          .where('status', isEqualTo: BorrowingStatus.pending.firestoreValue)
+          .get();
+      pendingCount = pendingSnap.docs.length;
+    } catch (e) {
+      if (!_isMissingIndexError(e)) rethrow;
+      final userSnap = await _borrowings
+          .where('user_id', isEqualTo: user.id)
+          .get();
+      pendingCount = userSnap.docs
+          .where(
+            (d) => d.data()['status'] == BorrowingStatus.pending.firestoreValue,
+          )
+          .length;
+    }
+    final quota = evaluatePendingQuota(
+      pendingCount,
+      maxPending: maxPending,
+    );
+    if (!quota.isAllowed) throw BorrowFailure(quota.message);
 
     final itemSnap = await _items.doc(itemId).get();
     if (!itemSnap.exists) {
@@ -299,6 +432,28 @@ class BorrowService {
         'catatan_admin': reason,
       });
     });
+  }
+
+  /// ADMIN: membatalkan pengajuan `approved` yang telah melewati tanggal kembali
+  /// tanpa serah terima (fallback klien untuk paket Spark selain Cloud Functions).
+  Future<int> cancelExpiredApprovedBorrowings({DateTime? now}) async {
+    final reference = now ?? DateTime.now();
+    final snap = await _borrowings
+        .where('status', isEqualTo: BorrowingStatus.approved.firestoreValue)
+        .get();
+
+    var cancelledCount = 0;
+    for (final doc in snap.docs) {
+      final record = BorrowingRecord.fromDoc(doc);
+      if (!isApprovedExpired(record.tanggalKembali, reference)) continue;
+      await cancelApprovedBorrowing(
+        record.id,
+        note:
+            'Dibatalkan otomatis karena melewati tanggal kembali tanpa serah terima.',
+      );
+      cancelledCount++;
+    }
+    return cancelledCount;
   }
 
   /// ADMIN: approved -> borrowed. Mengurangi stok_tersedia dalam transaksi.

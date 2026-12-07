@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 
 import '../models/user_model.dart';
 import '../services/auth_service.dart';
+import '../services/notification_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/simikro_brand.dart';
 import 'admin_main_screen.dart';
 import 'login_screen.dart';
 import 'student_main_screen.dart';
@@ -66,9 +69,31 @@ class _RoleRouter extends StatefulWidget {
 }
 
 class _RoleRouterState extends State<_RoleRouter> {
-  late final Stream<UserModel?> _profileStream =
+  final _notificationService = NotificationService();
+  late Stream<UserModel?> _profileStream =
       widget.authService.userProfileStream(widget.user.uid);
   bool _repairing = false;
+  bool _notificationScheduled = false;
+
+  @override
+  void dispose() {
+    _notificationService.dispose();
+    super.dispose();
+  }
+
+  void _retry() {
+    setState(() {
+      _profileStream = widget.authService.userProfileStream(widget.user.uid);
+    });
+  }
+
+  void _ensureNotificationsRegistered(String uid) {
+    if (_notificationScheduled) return;
+    _notificationScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _notificationService.registerForUser(uid);
+    });
+  }
 
   Future<void> _repairProfile() async {
     if (_repairing) return;
@@ -91,6 +116,8 @@ class _RoleRouterState extends State<_RoleRouter> {
           return _ProfileProblem(
             message:
                 'Profil tidak dapat dimuat.\n${snap.error}\n\nPastikan Firestore Security Rules sudah di-deploy.',
+            actionLabel: 'Coba Lagi',
+            onAction: _retry,
             onLogout: widget.authService.logout,
           );
         }
@@ -108,6 +135,7 @@ class _RoleRouterState extends State<_RoleRouter> {
             onLogout: widget.authService.logout,
           );
         }
+        _ensureNotificationsRegistered(profile.id);
         return profile.isAdmin
             ? AdminMainScreen(user: profile)
             : StudentMainScreen(user: profile);
@@ -124,41 +152,44 @@ class _SplashView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     return Scaffold(
-      backgroundColor: colorScheme.primaryContainer,
+      backgroundColor: AppColors.deepOlive,
       body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircleAvatar(
-              radius: 40,
-              backgroundColor: colorScheme.primary,
-              foregroundColor: colorScheme.onPrimary,
-              child: const Icon(Icons.inventory_2_rounded, size: 40),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              'SiMikro',
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: colorScheme.onPrimaryContainer,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SiMikroLogo(size: 64),
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'SiMikro',
+                style: theme.textTheme.headlineLarge?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.onPrimary,
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Sistem Peminjaman Inventaris HMP Mikroptik',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onPrimaryContainer,
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                'Sistem Peminjaman Inventaris HMP Mikroptik',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: AppColors.primaryContainer,
+                ),
               ),
-            ),
-            const SizedBox(height: 28),
-            const CircularProgressIndicator(),
-            if (message != null) ...[
-              const SizedBox(height: 12),
-              Text(message!),
+              const SizedBox(height: AppSpacing.xl),
+              const CircularProgressIndicator(color: AppColors.honeyGold),
+              if (message != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  message!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppColors.onPrimary,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -184,26 +215,36 @@ class _ProfileProblem extends StatelessWidget {
       body: SafeArea(
         child: Center(
           child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.person_off_outlined,
-                  size: 52,
-                  color: Theme.of(context).colorScheme.error,
-                ),
-                const SizedBox(height: 12),
-                Text(message, textAlign: TextAlign.center),
-                const SizedBox(height: 16),
-                if (actionLabel != null)
-                  FilledButton(onPressed: onAction, child: Text(actionLabel!)),
-                TextButton.icon(
-                  onPressed: onLogout,
-                  icon: const Icon(Icons.logout),
-                  label: const Text('Keluar'),
-                ),
-              ],
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Container(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              decoration: BoxDecoration(
+                color: AppColors.warmLinen,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(color: AppColors.outlineVariant),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.person_off_outlined,
+                    size: 52,
+                    color: AppColors.error,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text(message, textAlign: TextAlign.center),
+                  const SizedBox(height: AppSpacing.md),
+                  if (actionLabel != null) ...[
+                    FilledButton(onPressed: onAction, child: Text(actionLabel!)),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
+                  TextButton.icon(
+                    onPressed: onLogout,
+                    icon: const Icon(Icons.logout),
+                    label: const Text('Keluar'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

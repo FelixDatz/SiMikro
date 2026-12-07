@@ -106,6 +106,56 @@ class AuthService {
 
   Future<void> logout() => _auth.signOut();
 
+  /// Memperbarui nama & NIM pemilik akun di Firestore dan Auth displayName.
+  Future<void> updateProfile({
+    required String uid,
+    required String nama,
+    required String nim,
+  }) async {
+    final cleanName = nama.trim();
+    final cleanNim = nim.trim();
+    if (cleanName.length < 3) {
+      throw const AuthFailure('Nama minimal 3 karakter.');
+    }
+    if (cleanNim.length < 3) {
+      throw const AuthFailure('NIM minimal 3 karakter.');
+    }
+
+    try {
+      await _users.doc(uid).update({
+        'nama': cleanName,
+        'nim': cleanNim,
+      });
+      if (_auth.currentUser?.uid == uid) {
+        try {
+          await _auth.currentUser?.updateDisplayName(cleanName);
+        } catch (_) {
+          // DisplayName Auth bersifat opsional jika update Firestore sudah sukses.
+        }
+      }
+    } on FirebaseException catch (e) {
+      throw AuthFailure('Gagal memperbarui profil: ${e.message ?? e.code}');
+    }
+  }
+
+  /// Menyimpan token FCM perangkat untuk notifikasi pengingat keterlambatan.
+  Future<void> saveFcmToken(String uid, String token) async {
+    final clean = token.trim();
+    if (clean.isEmpty) return;
+    await _users.doc(uid).update({
+      'fcm_tokens': FieldValue.arrayUnion([clean]),
+    });
+  }
+
+  /// Menghapus token FCM saat logout atau token tidak lagi dipakai.
+  Future<void> removeFcmToken(String uid, String token) async {
+    final clean = token.trim();
+    if (clean.isEmpty) return;
+    await _users.doc(uid).update({
+      'fcm_tokens': FieldValue.arrayRemove([clean]),
+    });
+  }
+
   Future<void> sendPasswordReset(String email) async {
     try {
       await _auth.sendPasswordResetEmail(email: email.trim());

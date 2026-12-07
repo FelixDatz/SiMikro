@@ -15,10 +15,14 @@ class BorrowingFormScreen extends StatefulWidget {
     super.key,
     required this.user,
     this.initialItemId,
+    this.itemService,
+    this.borrowService,
   });
 
   final UserModel user;
   final String? initialItemId;
+  final ItemService? itemService;
+  final BorrowService? borrowService;
 
   @override
   State<BorrowingFormScreen> createState() => _BorrowingFormScreenState();
@@ -27,9 +31,12 @@ class BorrowingFormScreen extends StatefulWidget {
 class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _reasonController = TextEditingController();
-  final _itemService = ItemService();
-  final _borrowService = BorrowService();
+  late final ItemService _itemService = widget.itemService ?? ItemService();
+  late final BorrowService _borrowService =
+      widget.borrowService ?? BorrowService();
   late Stream<List<InventoryItem>> _itemsStream = _itemService.itemsStream();
+  late Stream<int> _pendingCountStream =
+      _borrowService.userPendingCountStream(widget.user.id);
 
   String? _selectedItemId;
   int _jumlah = 1;
@@ -55,6 +62,8 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
   void _retry() {
     setState(() {
       _itemsStream = _itemService.itemsStream();
+      _pendingCountStream =
+          _borrowService.userPendingCountStream(widget.user.id);
     });
   }
 
@@ -184,10 +193,18 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                 (s) => s.toReservedRange(),
               ),
             );
-            final canSubmit =
-                scheduleCheck.isValid && !_submitting && maxStepper > 0;
 
-            return SingleChildScrollView(
+            return StreamBuilder<int>(
+              stream: _pendingCountStream,
+              builder: (context, pendingSnap) {
+                final quota = evaluatePendingQuota(pendingSnap.data ?? 0);
+                final canSubmit =
+                    scheduleCheck.isValid &&
+                    quota.isAllowed &&
+                    !_submitting &&
+                    maxStepper > 0;
+
+                return SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.lg,
                 AppSpacing.md,
@@ -306,6 +323,8 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                               color: AppColors.onSurfaceVariant,
                             ),
                           ),
+                          const SizedBox(height: AppSpacing.sm),
+                          _QuotaBanner(quota: quota),
                           const SizedBox(height: AppSpacing.md),
 
                           // Pilih Alat
@@ -545,6 +564,8 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                 ],
               ),
             );
+              },
+            );
           },
         ),
       ),
@@ -677,6 +698,55 @@ class _DateFieldCard extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _QuotaBanner extends StatelessWidget {
+  const _QuotaBanner({required this.quota});
+
+  final PendingQuotaResult quota;
+
+  @override
+  Widget build(BuildContext context) {
+    final allowed = quota.isAllowed;
+    final color = allowed ? AppColors.deepOlive : AppColors.error;
+    final bgColor = allowed
+        ? AppColors.sandBeige.withValues(alpha: 0.35)
+        : AppColors.error.withValues(alpha: 0.10);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(
+          color: allowed ? AppColors.outlineVariant : AppColors.error,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            allowed ? Icons.rule_folder_outlined : Icons.block,
+            size: 16,
+            color: color,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              quota.message,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: allowed ? AppColors.charcoalOlive : AppColors.error,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

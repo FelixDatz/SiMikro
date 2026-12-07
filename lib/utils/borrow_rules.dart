@@ -267,3 +267,49 @@ String worseCondition(String current, String returned) {
   final b = rank[returned] ?? 0;
   return b > a ? returned : current;
 }
+
+/// Batas maksimal pengajuan peminjaman berstatus `pending` per mahasiswa.
+const int kMaxPendingBorrowingsPerUser = 3;
+
+/// Hasil pengecekan kuota pengajuan `pending` mahasiswa.
+class PendingQuotaResult {
+  const PendingQuotaResult({
+    required this.isAllowed,
+    required this.currentPending,
+    required this.maxPending,
+    required this.message,
+  });
+
+  final bool isAllowed;
+  final int currentPending;
+  final int maxPending;
+  final String message;
+}
+
+/// Mengevaluasi apakah mahasiswa masih boleh mengajukan peminjaman baru.
+PendingQuotaResult evaluatePendingQuota(
+  int currentPending, {
+  int maxPending = kMaxPendingBorrowingsPerUser,
+}) {
+  final safeCurrent = currentPending < 0 ? 0 : currentPending;
+  if (safeCurrent >= maxPending) {
+    return PendingQuotaResult(
+      isAllowed: false,
+      currentPending: safeCurrent,
+      maxPending: maxPending,
+      message:
+          'Batas maksimal $maxPending pengajuan berstatus Menunggu tercapai. '
+          'Tunggu verifikasi admin atau batalkan pengajuan lama.',
+    );
+  }
+  return PendingQuotaResult(
+    isAllowed: true,
+    currentPending: safeCurrent,
+    maxPending: maxPending,
+    message: 'Kuota pengajuan menunggu: $safeCurrent/$maxPending.',
+  );
+}
+
+/// Benar jika pengajuan `approved` sudah melewati tanggal kembali tanpa serah terima.
+bool isApprovedExpired(DateTime tanggalKembali, DateTime now) =>
+    dateOnly(now).isAfter(dateOnly(tanggalKembali));

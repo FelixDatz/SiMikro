@@ -135,18 +135,22 @@ service cloud.firestore {
         && request.resource.data.email is string
         && request.resource.data.role == 'student';
 
-      // Pemilik boleh memperbarui nama/nim tetapi tidak boleh mengubah role/email.
+      // Pemilik boleh memperbarui nama/nim/fcm_tokens tetapi tidak boleh mengubah role/email.
       // Admin boleh memperbarui semua profil (termasuk mengangkat admin).
       allow update: if isAdmin()
         || (isSignedIn()
             && request.auth.uid == uid
             && request.resource.data.role == resource.data.role
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['nama', 'nim'])
-            && request.resource.data.nama is string
-            && request.resource.data.nama.size() >= 3
-            && request.resource.data.nim is string
-            && request.resource.data.nim.size() >= 3);
+                 .hasOnly(['nama', 'nim', 'fcm_tokens'])
+            && (!('nama' in request.resource.data.diff(resource.data).affectedKeys())
+                || (request.resource.data.nama is string
+                    && request.resource.data.nama.size() >= 3))
+            && (!('nim' in request.resource.data.diff(resource.data).affectedKeys())
+                || (request.resource.data.nim is string
+                    && request.resource.data.nim.size() >= 3))
+            && (!('fcm_tokens' in request.resource.data.diff(resource.data).affectedKeys())
+                || request.resource.data.fcm_tokens is list));
 
       allow delete: if isAdmin();
     }
