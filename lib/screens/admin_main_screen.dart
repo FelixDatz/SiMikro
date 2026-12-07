@@ -22,12 +22,14 @@ class AdminMainScreen extends StatefulWidget {
     this.authService,
     this.itemService,
     this.borrowService,
+    this.onPickImage,
   });
 
   final UserModel user;
   final AuthService? authService;
   final ItemService? itemService;
   final BorrowService? borrowService;
+  final InventoryImagePicker? onPickImage;
 
   @override
   State<AdminMainScreen> createState() => _AdminMainScreenState();
@@ -238,7 +240,11 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
   }
 
   Future<void> _handleInventoryForm({InventoryItem? existing}) async {
-    final result = await showInventoryFormDialog(context, existing: existing);
+    final result = await showInventoryFormDialog(
+      context,
+      existing: existing,
+      onPickImage: widget.onPickImage,
+    );
     if (!mounted || result == null) return;
 
     if (existing == null) {

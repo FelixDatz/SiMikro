@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/item_model.dart';
 import '../utils/borrow_rules.dart';
+import '../utils/image_codec.dart';
 
 /// CRUD koleksi `items`.
 class ItemService {
@@ -20,6 +21,12 @@ class ItemService {
     final text = url?.trim() ?? '';
     if (text.isEmpty) return true;
     if (text.startsWith('assets/')) return true;
+    if (isDataImageUri(text)) {
+      final bytes = decodeImageDataUri(text);
+      return bytes != null &&
+          bytes.isNotEmpty &&
+          bytes.length <= kMaxEncodedImageBytes;
+    }
     final uri = Uri.tryParse(text);
     if (uri == null) return false;
     final isHttp = uri.isScheme('http') || uri.isScheme('https');
@@ -287,7 +294,7 @@ class ItemService {
     }
     if (!isValidImageUrl(imageUrl)) {
       throw const ItemFailure(
-        'URL gambar harus berupa tautan http:// atau https:// yang valid.',
+        'Foto barang tidak valid atau ukuran gambar melebihi batas (maks 450 KB).',
       );
     }
   }

@@ -1,12 +1,15 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:printing/printing.dart';
 
 import '../../models/borrow_model.dart';
 import '../../models/item_model.dart';
-import '../../services/item_service.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/image_codec.dart';
 import '../../utils/report_exporter.dart';
+import '../../widgets/status_badge.dart';
 
 /// Kumpulan dialog operasional admin bergaya Olive & Honey.
 Future<String?> showDecisionDialog(
@@ -127,13 +130,19 @@ class InventoryFormResult {
   final String imageUrl;
 }
 
+typedef InventoryImagePicker = Future<String?> Function(ImageSource source);
+
 Future<InventoryFormResult?> showInventoryFormDialog(
   BuildContext context, {
   InventoryItem? existing,
+  InventoryImagePicker? onPickImage,
 }) {
   return showDialog<InventoryFormResult>(
     context: context,
-    builder: (_) => _InventoryFormDialog(existing: existing),
+    builder: (_) => _InventoryFormDialog(
+      existing: existing,
+      onPickImage: onPickImage,
+    ),
   );
 }
 
@@ -347,9 +356,13 @@ class _ReturnDialogState extends State<_ReturnDialog> {
 }
 
 class _InventoryFormDialog extends StatefulWidget {
-  const _InventoryFormDialog({this.existing});
+  const _InventoryFormDialog({
+    this.existing,
+    this.onPickImage,
+  });
 
   final InventoryItem? existing;
+  final InventoryImagePicker? onPickImage;
 
   @override
   State<_InventoryFormDialog> createState() => _InventoryFormDialogState();
@@ -369,9 +382,10 @@ class _InventoryFormDialogState extends State<_InventoryFormDialog> {
   late final TextEditingController _damagedController = TextEditingController(
     text: widget.existing != null ? '${widget.existing!.stokRusak}' : '0',
   );
-  late final TextEditingController _imageController = TextEditingController(
-    text: widget.existing?.imageUrl ?? '',
-  );
+
+  late String? _selectedImage = widget.existing?.resolvedImageUrl;
+  String? _imageError;
+  bool _pickingImage = false;
 
   late String _selectedCategory =
       kItemCategories.contains(widget.existing?.kategori)
@@ -388,143 +402,349 @@ class _InventoryFormDialogState extends State<_InventoryFormDialog> {
     _descController.dispose();
     _totalController.dispose();
     _damagedController.dispose();
-    _imageController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    if (_pickingImage) return;
+    setState(() {
+      _pickingImage = true;
+      _imageError = null;
+    });
+
+    try {
+      if (widget.onPickImage != null) {
+        final pickedUri = await widget.onPickImage!(source);
+        if (!mounted || pickedUri == null || pickedUri.trim().isEmpty) return;
+        final trimmed = pickedUri.trim();
+        if (isDataImageUri(trimmed)) {
+          final bytes = decodeImageDataUri(trimmed);
+          if (bytes == null || bytes.length > kMaxEncodedImageBytes) {
+            setState(() {
+              _imageError =
+                  'Foto tidak valid atau melebihi batas ukuran (maks 450 KB).';
+            });
+            return;
+          }
+        }
+        setState(() => _selectedImage = trimmed);
+        return;
+      }
+
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: source,
+        maxWidth: 640,
+        maxHeight: 640,
+        imageQuality: 65,
+      );
+      if (!mounted || picked == null) return;
+
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      if (bytes.isEmpty) {
+        setState(() => _imageError = 'File gambar kosong.');
+        return;
+      }
+      if (bytes.length > kMaxEncodedImageBytes) {
+        setState(() {
+          _imageError =
+              'Ukuran gambar melebihi 450 KB. Pilih foto yang lebih kecil.';
+        });
+        return;
+      }
+
+      final encoded = encodeImageDataUri(
+        bytes,
+        mimeType: guessImageMimeType(picked.name),
+      );
+      setState(() => _selectedImage = encoded);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _imageError = 'Gagal memilih gambar: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _pickingImage = false);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final existing = widget.existing;
+    final theme = Theme.of(context);
+    final hasImage = _selectedImage != null && _selectedImage!.trim().isNotEmpty;
+    final canUseCamera = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+
     return AlertDialog(
       backgroundColor: AppColors.warmLinen,
       title: Text(existing == null ? 'Tambah Alat Baru' : 'Edit Alat'),
-      content: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextFormField(
-                controller: _nameController,
-                decoration: const InputDecoration(labelText: 'Nama Alat'),
-                validator: (v) => v == null || v.trim().isEmpty
-                    ? 'Nama alat wajib diisi.'
-                    : null,
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                'Kategori',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: kItemCategories.map((cat) {
-                  return ChoiceChip(
-                    label: Text(cat),
-                    selected: _selectedCategory == cat,
-                    onSelected: (_) => setState(() => _selectedCategory = cat),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(
-                controller: _descController,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Deskripsi Alat',
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextFormField(
+                  controller: _nameController,
+                  decoration: const InputDecoration(labelText: 'Nama Alat'),
+                  validator: (v) => v == null || v.trim().isEmpty
+                      ? 'Nama alat wajib diisi.'
+                      : null,
                 ),
-                validator: (v) => v == null || v.trim().isEmpty
-                    ? 'Deskripsi wajib diisi.'
-                    : null,
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _totalController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Stok Total',
+                const SizedBox(height: AppSpacing.md),
+                Text('Kategori', style: theme.textTheme.labelLarge),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: kItemCategories.map((cat) {
+                    return ChoiceChip(
+                      label: Text(cat),
+                      selected: _selectedCategory == cat,
+                      onSelected: (_) =>
+                          setState(() => _selectedCategory = cat),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                TextFormField(
+                  controller: _descController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Deskripsi Alat',
+                  ),
+                  validator: (v) => v == null || v.trim().isEmpty
+                      ? 'Deskripsi wajib diisi.'
+                      : null,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _totalController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Stok Total',
+                        ),
+                        validator: (v) {
+                          final parsed = int.tryParse(v?.trim() ?? '');
+                          if (parsed == null || parsed <= 0) {
+                            return 'Minimal 1';
+                          }
+                          return null;
+                        },
                       ),
-                      validator: (v) {
-                        final parsed = int.tryParse(v?.trim() ?? '');
-                        if (parsed == null || parsed <= 0) {
-                          return 'Minimal 1';
-                        }
-                        return null;
-                      },
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _damagedController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Unit Rusak',
+                        ),
+                        validator: (v) {
+                          final damaged = int.tryParse(v?.trim() ?? '');
+                          final total =
+                              int.tryParse(_totalController.text.trim()) ?? 0;
+                          if (damaged == null || damaged < 0) {
+                            return 'Minimal 0';
+                          }
+                          if (total > 0 && damaged > total) {
+                            return 'Maks $total';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                if (existing != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Saat ini ${existing.stokTersedia}/${existing.stokLayak} layak tersedia, '
+                    '${existing.stokRusak} rusak, ${existing.stokDipinjam} unit dipinjam.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Foto Barang (opsional)',
+                  style: theme.textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  height: 148,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: AppColors.sandBeige.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    border: Border.all(
+                      color: _imageError != null
+                          ? AppColors.error
+                          : AppColors.outlineVariant,
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _damagedController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Unit Rusak',
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(AppRadius.md - 1),
+                    child: _pickingImage
+                        ? const Center(child: CircularProgressIndicator())
+                        : hasImage
+                            ? ItemPhotoView(
+                                kategori: _selectedCategory,
+                                imageUrl: _selectedImage,
+                                fit: BoxFit.cover,
+                                fallbackRadius: 28,
+                              )
+                            : Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    size: 36,
+                                    color: AppColors.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Belum ada foto dipilih',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: AppColors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _pickingImage
+                          ? null
+                          : () => _pickImage(ImageSource.gallery),
+                      icon: const Icon(Icons.photo_library_outlined, size: 18),
+                      label: const Text('Pilih Galeri'),
+                    ),
+                    if (canUseCamera)
+                      OutlinedButton.icon(
+                        onPressed: _pickingImage
+                            ? null
+                            : () => _pickImage(ImageSource.camera),
+                        icon:
+                            const Icon(Icons.photo_camera_outlined, size: 18),
+                        label: const Text('Kamera'),
                       ),
-                      validator: (v) {
-                        final damaged = int.tryParse(v?.trim() ?? '');
-                        final total =
-                            int.tryParse(_totalController.text.trim()) ?? 0;
-                        if (damaged == null || damaged < 0) {
-                          return 'Minimal 0';
-                        }
-                        if (total > 0 && damaged > total) {
-                          return 'Maks $total';
-                        }
-                        return null;
-                      },
+                    if (hasImage)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.error,
+                        ),
+                        onPressed: _pickingImage
+                            ? null
+                            : () => setState(() {
+                                  _selectedImage = null;
+                                  _imageError = null;
+                                }),
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        label: const Text('Hapus'),
+                      ),
+                  ],
+                ),
+                if (_imageError != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _imageError!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.error,
                     ),
                   ),
                 ],
-              ),
-              if (existing != null) ...[
-                const SizedBox(height: 6),
+                const SizedBox(height: 10),
                 Text(
-                  'Saat ini ${existing.stokTersedia}/${existing.stokLayak} layak tersedia, '
-                  '${existing.stokRusak} rusak, ${existing.stokDipinjam} unit dipinjam.',
-                  style: Theme.of(context).textTheme.bodySmall,
+                  'Atau pilih foto bawaan:',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: kDefaultItemImages.values.map((assetPath) {
+                    final selected = _selectedImage == assetPath;
+                    return InkWell(
+                      onTap: _pickingImage
+                          ? null
+                          : () => setState(() {
+                                _selectedImage = assetPath;
+                                _imageError = null;
+                              }),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: selected
+                                ? AppColors.deepOlive
+                                : AppColors.outlineVariant,
+                            width: selected ? 2.2 : 1,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.asset(assetPath, fit: BoxFit.cover),
+                              if (selected)
+                                Container(
+                                  color: AppColors.deepOlive.withValues(
+                                    alpha: 0.28,
+                                  ),
+                                  alignment: Alignment.topRight,
+                                  padding: const EdgeInsets.all(2),
+                                  child: const Icon(
+                                    Icons.check_circle,
+                                    size: 16,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text('Kondisi Alat', style: theme.textTheme.labelLarge),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: kItemConditions.map((cond) {
+                    return ChoiceChip(
+                      label: Text(cond),
+                      selected: _selectedCondition == cond,
+                      onSelected: (_) =>
+                          setState(() => _selectedCondition = cond),
+                    );
+                  }).toList(),
                 ),
               ],
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(
-                controller: _imageController,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'URL / Aset Gambar (opsional)',
-                  hintText: 'https://... atau assets/images/...',
-                ),
-                validator: (v) {
-                  if (!ItemService.isValidImageUrl(v)) {
-                    return 'Gunakan URL http(s):// atau path assets/ yang valid.';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                'Kondisi Alat',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: kItemConditions.map((cond) {
-                  return ChoiceChip(
-                    label: Text(cond),
-                    selected: _selectedCondition == cond,
-                    onSelected: (_) =>
-                        setState(() => _selectedCondition = cond),
-                  );
-                }).toList(),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -544,7 +764,7 @@ class _InventoryFormDialogState extends State<_InventoryFormDialog> {
                   stokTotal: int.tryParse(_totalController.text.trim()) ?? 0,
                   stokRusak: int.tryParse(_damagedController.text.trim()) ?? 0,
                   kondisi: _selectedCondition,
-                  imageUrl: _imageController.text.trim(),
+                  imageUrl: _selectedImage ?? '',
                 ),
               );
             }

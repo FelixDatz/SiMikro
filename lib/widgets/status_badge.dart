@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/borrow_model.dart';
 import '../models/item_model.dart';
+import '../utils/image_codec.dart';
 
 IconData categoryIcon(String kategori) {
   final lower = kategori.toLowerCase();
@@ -248,11 +249,16 @@ class MetricCard extends StatelessWidget {
   }
 }
 
-/// Mengembalikan [ImageProvider] untuk aset lokal (`assets/...`) atau URL jaringan.
+/// Mengembalikan [ImageProvider] untuk aset lokal (`assets/...`),
+/// Data URI (`data:image/...;base64,...`), atau URL jaringan.
 ImageProvider<Object>? itemImageProvider(String? imageUrl) {
   final url = imageUrl?.trim() ?? '';
   if (url.isEmpty) return null;
   if (url.startsWith('assets/')) return AssetImage(url);
+  if (isDataImageUri(url)) {
+    final bytes = decodeImageDataUri(url);
+    return bytes != null ? MemoryImage(bytes) : null;
+  }
   return NetworkImage(url);
 }
 
@@ -308,6 +314,16 @@ class ItemPhotoView extends StatelessWidget {
     if (url.isEmpty) return fallback;
     if (url.startsWith('assets/')) {
       return Image.asset(url, fit: fit, errorBuilder: (_, _, _) => fallback);
+    }
+    if (isDataImageUri(url)) {
+      final bytes = decodeImageDataUri(url);
+      if (bytes == null) return fallback;
+      return Image.memory(
+        bytes,
+        fit: fit,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => fallback,
+      );
     }
     return Image.network(
       url,

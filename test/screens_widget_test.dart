@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
@@ -12,6 +15,7 @@ import 'package:simikro/services/auth_service.dart';
 import 'package:simikro/services/borrow_service.dart';
 import 'package:simikro/services/item_service.dart';
 import 'package:simikro/theme/app_theme.dart';
+import 'package:simikro/utils/image_codec.dart';
 import 'package:simikro/widgets/state_views.dart';
 
 void main() {
@@ -227,5 +231,130 @@ void main() {
       expect(find.text('Salin CSV'), findsOneWidget);
       expect(find.text('Cetak / PDF'), findsOneWidget);
     });
+
+    testWidgets(
+      'AdminMainScreen skenario CRUD inventaris dengan foto gambar tanpa link',
+      (tester) async {
+        final freshDb = FakeFirebaseFirestore();
+        final freshAuth = AuthService(auth: MockFirebaseAuth(), firestore: freshDb);
+        final freshItems = ItemService(firestore: freshDb);
+        final freshBorrows = BorrowService(firestore: freshDb);
+        await freshDb.collection('users').doc(admin.id).set(admin.toMap());
+
+        final pngBytes = Uint8List.fromList(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+          ),
+        );
+        final pickedDataUri = encodeImageDataUri(
+          pngBytes,
+          mimeType: 'image/png',
+        );
+
+        await tester.pumpWidget(
+          wrap(
+            AdminMainScreen(
+              user: admin,
+              authService: freshAuth,
+              itemService: freshItems,
+              borrowService: freshBorrows,
+              onPickImage: (_) async => pickedDataUri,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Buka tab Inventaris
+        await tester.tap(find.text('Inventaris'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Belum ada alat. Tambahkan alat baru atau isi data awal.'),
+          findsOneWidget,
+        );
+
+        // CREATE: tambah inventaris dengan foto gambar (tanpa input URL/link)
+        await tester.tap(find.text('Tambah Alat'));
+        await tester.pumpAndSettle();
+        expect(find.text('Tambah Alat Baru'), findsOneWidget);
+        expect(find.text('Foto Barang (opsional)'), findsOneWidget);
+        expect(find.text('Pilih Galeri'), findsOneWidget);
+        expect(find.textContaining('URL'), findsNothing);
+        expect(find.textContaining('https://'), findsNothing);
+
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Nama Alat'),
+          'Osiloskop Digital',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Deskripsi Alat'),
+          'Osiloskop 2 channel 100MHz',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Stok Total'),
+          '3',
+        );
+
+        await tester.ensureVisible(find.text('Pilih Galeri'));
+        await tester.tap(find.text('Pilih Galeri'));
+        await tester.pumpAndSettle();
+        expect(find.text('Hapus'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Simpan'));
+        await tester.tap(find.text('Simpan'));
+        await tester.pumpAndSettle();
+
+        // READ: pastikan tampil di daftar dan tersimpan di Firestore sebagai gambar base64
+        expect(find.text('Osiloskop Digital'), findsOneWidget);
+        expect(find.text('Tersedia 3/3'), findsOneWidget);
+        var savedDocs = (await freshDb.collection('items').get()).docs;
+        expect(savedDocs, hasLength(1));
+        expect(savedDocs.first.data()['nama_alat'], 'Osiloskop Digital');
+        expect(
+          savedDocs.first.data()['image_url'] as String,
+          startsWith('data:image/png;base64,'),
+        );
+
+        // UPDATE: ubah stok total & unit rusak, foto tetap terjaga
+        await tester.tap(find.byIcon(Icons.edit_outlined));
+        await tester.pumpAndSettle();
+        expect(find.text('Edit Alat'), findsOneWidget);
+        expect(find.text('Hapus'), findsOneWidget);
+
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Stok Total'),
+          '4',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Unit Rusak'),
+          '1',
+        );
+        await tester.ensureVisible(find.text('Simpan'));
+        await tester.tap(find.text('Simpan'));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Tersedia 3/3'), findsOneWidget);
+        expect(find.text('1 Unit Rusak'), findsOneWidget);
+        savedDocs = (await freshDb.collection('items').get()).docs;
+        expect(savedDocs.first.data()['stok_total'], 4);
+        expect(savedDocs.first.data()['stok_rusak'], 1);
+        expect(savedDocs.first.data()['stok_tersedia'], 3);
+        expect(
+          savedDocs.first.data()['image_url'] as String,
+          startsWith('data:image/png;base64,'),
+        );
+
+        // DELETE: hapus inventaris
+        await tester.tap(find.byIcon(Icons.delete_outline));
+        await tester.pumpAndSettle();
+        expect(find.text('Hapus / Arsipkan Alat?'), findsOneWidget);
+        await tester.tap(find.widgetWithText(FilledButton, 'Hapus'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Osiloskop Digital'), findsNothing);
+        savedDocs = (await freshDb.collection('items').get()).docs;
+        expect(savedDocs, isEmpty);
+      },
+    );
   });
 }

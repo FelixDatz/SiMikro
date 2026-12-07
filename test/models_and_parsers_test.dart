@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simikro/models/borrow_model.dart';
 import 'package:simikro/models/item_model.dart';
 import 'package:simikro/models/user_model.dart';
+import 'package:simikro/services/item_service.dart';
 import 'package:simikro/utils/firestore_parsers.dart';
+import 'package:simikro/utils/image_codec.dart';
 import 'package:simikro/utils/report_exporter.dart';
 
 void main() {
@@ -132,6 +135,47 @@ void main() {
       );
       expect(bytes, isNotEmpty);
       expect(ascii.decode(bytes.sublist(0, 5)), '%PDF-');
+    });
+  });
+
+  group('image_codec & ItemService.isValidImageUrl', () {
+    test('encode/decode Data URI gambar dan guessImageMimeType', () {
+      expect(guessImageMimeType('foto.PNG'), 'image/png');
+      expect(guessImageMimeType('foto.webp'), 'image/webp');
+      expect(guessImageMimeType('foto.gif'), 'image/gif');
+      expect(guessImageMimeType('foto.jpg'), 'image/jpeg');
+      expect(guessImageMimeType(null), 'image/jpeg');
+
+      final raw = Uint8List.fromList([137, 80, 78, 71, 1, 2, 3, 4]);
+      final uri = encodeImageDataUri(raw, mimeType: 'image/png');
+      expect(isDataImageUri(uri), isTrue);
+      expect(decodeImageDataUri(uri), orderedEquals(raw));
+
+      expect(isDataImageUri('https://example.com/a.jpg'), isFalse);
+      expect(decodeImageDataUri('data:image/png;base64,!!!invalid!!!'), isNull);
+    });
+
+    test('ItemService.isValidImageUrl menerima Data URI valid dan menolak rusak/kebesaran', () {
+      final smallUri = encodeImageDataUri(
+        Uint8List.fromList([1, 2, 3, 4]),
+        mimeType: 'image/jpeg',
+      );
+      expect(ItemService.isValidImageUrl(smallUri), isTrue);
+      expect(ItemService.isValidImageUrl(''), isTrue);
+      expect(
+        ItemService.isValidImageUrl('assets/images/kabel_rol_15m.jpg'),
+        isTrue,
+      );
+      expect(ItemService.isValidImageUrl('https://example.com/a.jpg'), isTrue);
+      expect(ItemService.isValidImageUrl('ftp://example.com/a.jpg'), isFalse);
+      expect(
+        ItemService.isValidImageUrl('data:image/png;base64,!!!invalid!!!'),
+        isFalse,
+      );
+
+      final oversized = Uint8List(kMaxEncodedImageBytes + 1);
+      final tooLargeUri = encodeImageDataUri(oversized, mimeType: 'image/jpeg');
+      expect(ItemService.isValidImageUrl(tooLargeUri), isFalse);
     });
   });
 }

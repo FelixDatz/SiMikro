@@ -159,9 +159,31 @@ class _AdminInventoryTabState extends State<AdminInventoryTab> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            ItemAvatar(
-                              kategori: item.kategori,
-                              imageUrl: item.resolvedImageUrl,
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: AppColors.sandBeige.withValues(
+                                  alpha: 0.45,
+                                ),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.sm,
+                                ),
+                                border: Border.all(
+                                  color: AppColors.outlineVariant,
+                                ),
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.sm - 1,
+                                ),
+                                child: ItemPhotoView(
+                                  kategori: item.kategori,
+                                  imageUrl: item.resolvedImageUrl,
+                                  fit: BoxFit.cover,
+                                  fallbackRadius: 18,
+                                ),
+                              ),
                             ),
                             const SizedBox(width: AppSpacing.md),
                             Expanded(
