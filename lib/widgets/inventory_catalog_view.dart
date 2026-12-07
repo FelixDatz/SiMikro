@@ -361,7 +361,9 @@ class _InventoryItemCard extends StatelessWidget {
                       width: 64,
                       height: 64,
                       decoration: BoxDecoration(
-                        color: AppColors.sandBeige.withValues(alpha: 0.45),
+                        color: item.hasImage
+                            ? Colors.white
+                            : AppColors.sandBeige.withValues(alpha: 0.45),
                         borderRadius: BorderRadius.circular(AppRadius.sm),
                         border: Border.all(
                           color: AppColors.outlineVariant.withValues(
@@ -371,37 +373,13 @@ class _InventoryItemCard extends StatelessWidget {
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(AppRadius.sm),
-                        child:
-                            item.imageUrl != null &&
-                                item.imageUrl!.trim().isNotEmpty
-                            ? Image.network(
-                                item.imageUrl!,
-                                fit: BoxFit.cover,
-                                loadingBuilder: (context, child, progress) {
-                                  if (progress == null) return child;
-                                  return const Center(
-                                    child: SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                                  );
-                                },
-                                errorBuilder: (_, _, _) => Center(
-                                  child: ItemAvatar(
-                                    kategori: item.kategori,
-                                    imageUrl: null,
-                                  ),
-                                ),
-                              )
-                            : Center(
-                                child: ItemAvatar(
-                                  kategori: item.kategori,
-                                  imageUrl: null,
-                                ),
-                              ),
+                        child: ItemPhotoView(
+                          kategori: item.kategori,
+                          imageUrl: item.resolvedImageUrl,
+                          fit: (item.resolvedImageUrl ?? '').startsWith('assets/')
+                              ? BoxFit.contain
+                              : BoxFit.cover,
+                        ),
                       ),
                     ),
                     const SizedBox(width: AppSpacing.md),

@@ -122,42 +122,29 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                               height: 224,
                               width: double.infinity,
                               decoration: BoxDecoration(
-                                color: AppColors.sandBeige.withValues(
-                                  alpha: 0.40,
-                                ),
+                                color: item.hasImage
+                                    ? Colors.white
+                                    : AppColors.sandBeige.withValues(
+                                        alpha: 0.40,
+                                      ),
                                 border: const Border(
                                   bottom: BorderSide(
                                     color: AppColors.outlineVariant,
                                   ),
                                 ),
                               ),
-                              child: item.imageUrl != null &&
-                                      item.imageUrl!.trim().isNotEmpty
-                                  ? Image.network(
-                                      item.imageUrl!,
-                                      fit: BoxFit.cover,
-                                      loadingBuilder:
-                                          (context, child, progress) {
-                                        if (progress == null) return child;
-                                        return const Center(
-                                          child: CircularProgressIndicator(),
-                                        );
-                                      },
-                                      errorBuilder: (_, _, _) => Center(
-                                        child: ItemAvatar(
-                                          kategori: item.kategori,
-                                          imageUrl: null,
-                                          radius: 40,
-                                        ),
-                                      ),
-                                    )
-                                  : Center(
-                                      child: ItemAvatar(
-                                        kategori: item.kategori,
-                                        imageUrl: null,
-                                        radius: 40,
-                                      ),
-                                    ),
+                              padding: item.hasImage
+                                  ? const EdgeInsets.all(AppSpacing.md)
+                                  : EdgeInsets.zero,
+                              child: ItemPhotoView(
+                                kategori: item.kategori,
+                                imageUrl: item.resolvedImageUrl,
+                                fit: (item.resolvedImageUrl ?? '')
+                                        .startsWith('assets/')
+                                    ? BoxFit.contain
+                                    : BoxFit.cover,
+                                fallbackRadius: 40,
+                              ),
                             ),
                             Padding(
                               padding: const EdgeInsets.all(AppSpacing.lg),

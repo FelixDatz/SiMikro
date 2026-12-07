@@ -612,13 +612,13 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                         controller: imageController,
                         keyboardType: TextInputType.url,
                         decoration: const InputDecoration(
-                          labelText: 'URL Gambar (opsional)',
-                          hintText: 'https://...',
+                          labelText: 'URL / Aset Gambar (opsional)',
+                          hintText: 'https://... atau assets/images/...',
                           border: OutlineInputBorder(),
                         ),
                         validator: (v) {
                           if (!ItemService.isValidImageUrl(v)) {
-                            return 'Gunakan URL http:// atau https:// yang valid.';
+                            return 'Gunakan URL http(s):// atau path assets/ yang valid.';
                           }
                           return null;
                         },
@@ -1348,7 +1348,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                     children: [
                       ItemAvatar(
                         kategori: item.kategori,
-                        imageUrl: item.imageUrl,
+                        imageUrl: item.resolvedImageUrl,
                       ),
                       const SizedBox(width: 12),
                       Expanded(

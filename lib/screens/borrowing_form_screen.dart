@@ -218,7 +218,9 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                           width: 56,
                           height: 56,
                           decoration: BoxDecoration(
-                            color: AppColors.warmLinen,
+                            color: item.hasImage
+                                ? Colors.white
+                                : AppColors.warmLinen,
                             borderRadius: BorderRadius.circular(AppRadius.sm),
                             border: Border.all(
                               color: AppColors.outlineVariant.withValues(
@@ -228,36 +230,14 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                           ),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(AppRadius.sm),
-                            child: item.imageUrl != null &&
-                                    item.imageUrl!.trim().isNotEmpty
-                                ? Image.network(
-                                    item.imageUrl!,
-                                    fit: BoxFit.cover,
-                                    loadingBuilder: (context, child, progress) {
-                                      if (progress == null) return child;
-                                      return const Center(
-                                        child: SizedBox(
-                                          width: 18,
-                                          height: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                    errorBuilder: (_, _, _) => Center(
-                                      child: ItemAvatar(
-                                        kategori: item.kategori,
-                                        imageUrl: null,
-                                      ),
-                                    ),
-                                  )
-                                : Center(
-                                    child: ItemAvatar(
-                                      kategori: item.kategori,
-                                      imageUrl: null,
-                                    ),
-                                  ),
+                            child: ItemPhotoView(
+                              kategori: item.kategori,
+                              imageUrl: item.resolvedImageUrl,
+                              fit: (item.resolvedImageUrl ?? '')
+                                      .startsWith('assets/')
+                                  ? BoxFit.contain
+                                  : BoxFit.cover,
+                            ),
                           ),
                         ),
                         const SizedBox(width: AppSpacing.md),

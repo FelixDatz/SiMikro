@@ -248,7 +248,15 @@ class MetricCard extends StatelessWidget {
   }
 }
 
-/// Avatar alat: memakai `image_url` bila ada, fallback ke ikon kategori.
+/// Mengembalikan [ImageProvider] untuk aset lokal (`assets/...`) atau URL jaringan.
+ImageProvider<Object>? itemImageProvider(String? imageUrl) {
+  final url = imageUrl?.trim() ?? '';
+  if (url.isEmpty) return null;
+  if (url.startsWith('assets/')) return AssetImage(url);
+  return NetworkImage(url);
+}
+
+/// Avatar alat: memakai `imageUrl` (aset lokal/URL) bila ada, fallback ke ikon kategori.
 class ItemAvatar extends StatelessWidget {
   const ItemAvatar({
     super.key,
@@ -264,14 +272,57 @@ class ItemAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final url = imageUrl?.trim() ?? '';
+    final provider = itemImageProvider(imageUrl);
     return CircleAvatar(
       radius: radius,
       backgroundColor: colorScheme.primaryContainer,
       foregroundColor: colorScheme.onPrimaryContainer,
-      foregroundImage: url.isNotEmpty ? NetworkImage(url) : null,
-      onForegroundImageError: url.isNotEmpty ? (_, _) {} : null,
+      foregroundImage: provider,
+      onForegroundImageError: provider != null ? (_, _) {} : null,
       child: Icon(categoryIcon(kategori), size: radius),
+    );
+  }
+}
+
+/// Tampilan foto alat penuh (mendukung aset lokal maupun URL jaringan).
+class ItemPhotoView extends StatelessWidget {
+  const ItemPhotoView({
+    super.key,
+    required this.kategori,
+    this.imageUrl,
+    this.fit = BoxFit.cover,
+    this.fallbackRadius = 20,
+  });
+
+  final String kategori;
+  final String? imageUrl;
+  final BoxFit fit;
+  final double fallbackRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final url = imageUrl?.trim() ?? '';
+    final fallback = Center(
+      child: ItemAvatar(kategori: kategori, radius: fallbackRadius),
+    );
+    if (url.isEmpty) return fallback;
+    if (url.startsWith('assets/')) {
+      return Image.asset(url, fit: fit, errorBuilder: (_, _, _) => fallback);
+    }
+    return Image.network(
+      url,
+      fit: fit,
+      loadingBuilder: (context, child, progress) {
+        if (progress == null) return child;
+        return const Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+      },
+      errorBuilder: (_, _, _) => fallback,
     );
   }
 }
