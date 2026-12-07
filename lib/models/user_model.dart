@@ -49,7 +49,9 @@ class UserModel {
       nim: parseString(data['nim'], fallback: '-'),
       email: parseString(data['email']),
       role: UserRole.fromValue(data['role']),
-      createdAt: parseDate(data['created_at']) ?? DateTime.now(),
+      createdAt:
+          parseDate(data['created_at']) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
 

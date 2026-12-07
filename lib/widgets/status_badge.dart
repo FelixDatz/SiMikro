@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/borrow_model.dart';
+import '../models/item_model.dart';
 
 IconData categoryIcon(String kategori) {
   final lower = kategori.toLowerCase();
@@ -27,6 +28,11 @@ class BorrowingStatusBadge extends StatelessWidget {
   BorrowingStatusBadge.fromRecord(BorrowingRecord record, {super.key})
       : status = record.status,
         overdueDays = record.overdueDays;
+
+  /// Buat badge dari entri jadwal anonim milik item.
+  BorrowingStatusBadge.fromSchedule(ItemScheduleEntry schedule, {super.key})
+      : status = schedule.status,
+        overdueDays = schedule.overdueDays;
 
   final BorrowingStatus status;
   final int overdueDays;

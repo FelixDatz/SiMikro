@@ -51,18 +51,22 @@ class _InventoryCatalogViewState extends State<InventoryCatalogView> {
     const categories = ['Semua', ...kItemCategories];
     final query = _searchController.text.trim().toLowerCase();
 
-    final filteredItems = widget.items.where((item) {
-      final matchCategory =
-          _selectedCategory == 'Semua' || item.kategori == _selectedCategory;
-      final matchQuery = query.isEmpty ||
-          item.namaAlat.toLowerCase().contains(query) ||
-          item.deskripsi.toLowerCase().contains(query) ||
-          item.kategori.toLowerCase().contains(query);
-      return matchCategory && matchQuery;
-    }).toList()
-      ..sort((a, b) => _sortAscending
-          ? a.namaAlat.toLowerCase().compareTo(b.namaAlat.toLowerCase())
-          : b.namaAlat.toLowerCase().compareTo(a.namaAlat.toLowerCase()));
+    final filteredItems =
+        widget.items.where((item) {
+          final matchCategory =
+              _selectedCategory == 'Semua' ||
+              item.kategori == _selectedCategory;
+          final matchQuery =
+              query.isEmpty ||
+              item.namaAlat.toLowerCase().contains(query) ||
+              item.deskripsi.toLowerCase().contains(query) ||
+              item.kategori.toLowerCase().contains(query);
+          return matchCategory && matchQuery;
+        }).toList()..sort(
+          (a, b) => _sortAscending
+              ? a.namaAlat.toLowerCase().compareTo(b.namaAlat.toLowerCase())
+              : b.namaAlat.toLowerCase().compareTo(a.namaAlat.toLowerCase()),
+        );
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(
@@ -317,10 +321,8 @@ class _InventoryCatalogViewState extends State<InventoryCatalogView> {
           )
         else
           ...filteredItems.map(
-            (item) => _InventoryItemCard(
-              item: item,
-              onTap: () => _openDetail(item),
-            ),
+            (item) =>
+                _InventoryItemCard(item: item, onTap: () => _openDetail(item)),
           ),
       ],
     );
@@ -328,10 +330,7 @@ class _InventoryCatalogViewState extends State<InventoryCatalogView> {
 }
 
 class _InventoryItemCard extends StatelessWidget {
-  const _InventoryItemCard({
-    required this.item,
-    required this.onTap,
-  });
+  const _InventoryItemCard({required this.item, required this.onTap});
 
   final InventoryItem item;
   final VoidCallback onTap;
@@ -365,17 +364,32 @@ class _InventoryItemCard extends StatelessWidget {
                         color: AppColors.sandBeige.withValues(alpha: 0.45),
                         borderRadius: BorderRadius.circular(AppRadius.sm),
                         border: Border.all(
-                          color: AppColors.outlineVariant.withValues(alpha: 0.60),
+                          color: AppColors.outlineVariant.withValues(
+                            alpha: 0.60,
+                          ),
                         ),
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(AppRadius.sm),
-                        child: item.imageUrl != null &&
+                        child:
+                            item.imageUrl != null &&
                                 item.imageUrl!.trim().isNotEmpty
                             ? Image.network(
                                 item.imageUrl!,
                                 fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Center(
+                                loadingBuilder: (context, child, progress) {
+                                  if (progress == null) return child;
+                                  return const Center(
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                errorBuilder: (_, _, _) => Center(
                                   child: ItemAvatar(
                                     kategori: item.kategori,
                                     imageUrl: null,
@@ -438,14 +452,19 @@ class _InventoryItemCard extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      '${item.stokTersedia} Unit Tersedia',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontFamily: 'monospace',
-                        color: AppColors.charcoalOlive,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    Expanded(
+                      child: Text(
+                        item.stokRusak > 0
+                            ? '${item.stokTersedia} Tersedia · ${item.stokRusak} Rusak'
+                            : '${item.stokTersedia} Unit Tersedia',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontFamily: 'monospace',
+                          color: AppColors.charcoalOlive,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
+                    const SizedBox(width: AppSpacing.sm),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.sm,

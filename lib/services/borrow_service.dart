@@ -6,7 +6,7 @@ import '../models/user_model.dart';
 import '../utils/borrow_rules.dart';
 import '../utils/date_formatter.dart';
 
-/// CRUD & siklus hidup koleksi `borrowings`.
+/// CRUD & siklus hidup koleksi `borrowings` serta sinkronisasi jadwal di `items`.
 class BorrowService {
   BorrowService({FirebaseFirestore? firestore})
       : _db = firestore ?? FirebaseFirestore.instance;
@@ -43,16 +43,16 @@ class BorrowService {
         .map((snap) => snap.docs.map(BorrowingRecord.fromDoc).toList());
   }
 
-  /// READ: jadwal aktif (approved/borrowed) suatu alat, real-time.
-  Stream<List<BorrowingRecord>> activeScheduleStream(String itemId) {
-    return _borrowings
-        .where('item_id', isEqualTo: itemId)
-        .where('status', whereIn: ['approved', 'borrowed'])
-        .snapshots()
-        .map(_sortNewest);
+  /// READ: jadwal aktif (approved/borrowed) suatu alat dari `items/{itemId}`
+  /// sehingga tidak mengekspos data pribadi peminjam lain.
+  Stream<List<ItemScheduleEntry>> activeScheduleStream(String itemId) {
+    return _items.doc(itemId).snapshots().map((doc) {
+      if (!doc.exists) return const <ItemScheduleEntry>[];
+      return InventoryItem.fromDoc(doc).scheduleList;
+    });
   }
 
-  Future<List<BorrowingRecord>> _activeSchedule(String itemId) async {
+  Future<List<BorrowingRecord>> _legacyActiveSchedule(String itemId) async {
     final snap = await _borrowings
         .where('item_id', isEqualTo: itemId)
         .where('status', whereIn: ['approved', 'borrowed'])
@@ -60,7 +60,7 @@ class BorrowService {
     return snap.docs.map(BorrowingRecord.fromDoc).toList();
   }
 
-  /// Cek stok & bentrok jadwal berdasarkan data Firestore terbaru.
+  /// Cek stok & bentrok jadwal berdasarkan dokumen item terbaru.
   Future<ScheduleCheckResult> checkSchedule({
     required InventoryItem item,
     required int jumlah,
@@ -68,20 +68,19 @@ class BorrowService {
     required DateTime tanggalKembali,
     String? excludeBorrowId,
   }) async {
-    final schedule = await _activeSchedule(item.id);
+    final itemSnap = await _items.doc(item.id).get();
+    final fresh = itemSnap.exists ? InventoryItem.fromDoc(itemSnap) : item;
     return evaluateBorrowRequest(
-      stokTotal: item.stokTotal,
-      stokTersedia: item.stokTersedia,
+      stokTotal: fresh.stokTotal,
+      stokTersedia: fresh.stokTersedia,
+      stokRusak: fresh.stokRusak,
+      kondisi: fresh.kondisi,
       jumlah: jumlah,
       tanggalPinjam: tanggalPinjam,
       tanggalKembali: tanggalKembali,
-      existing: schedule.where((b) => b.id != excludeBorrowId).map(
-            (b) => ReservedRange(
-              start: b.tanggalPinjam,
-              end: b.tanggalKembali,
-              jumlah: b.jumlah,
-            ),
-          ),
+      existing: fresh.activeSchedules.values
+          .where((s) => s.id != excludeBorrowId)
+          .map((s) => s.toReservedRange()),
     );
   }
 
@@ -104,12 +103,19 @@ class BorrowService {
       throw const BorrowFailure('Alat tidak ditemukan.');
     }
     final item = InventoryItem.fromDoc(itemSnap);
+    if (item.isArchived) {
+      throw const BorrowFailure('Alat ini sudah diarsipkan dari inventaris.');
+    }
 
-    final check = await checkSchedule(
-      item: item,
+    final check = evaluateBorrowRequest(
+      stokTotal: item.stokTotal,
+      stokTersedia: item.stokTersedia,
+      stokRusak: item.stokRusak,
+      kondisi: item.kondisi,
       jumlah: jumlah,
       tanggalPinjam: tanggalPinjam,
       tanggalKembali: tanggalKembali,
+      existing: item.activeSchedules.values.map((s) => s.toReservedRange()),
     );
     if (!check.isValid) throw BorrowFailure(check.message);
 
@@ -120,65 +126,114 @@ class BorrowService {
       'item_id': item.id,
       'nama_alat': item.namaAlat,
       'jumlah': jumlah,
-      'tanggal_pinjam': Timestamp.fromDate(dateOnly(tanggalPinjam)),
-      'tanggal_kembali': Timestamp.fromDate(dateOnly(tanggalKembali)),
+      'tanggal_pinjam': dateToUtcNoonTimestamp(tanggalPinjam),
+      'tanggal_kembali': dateToUtcNoonTimestamp(tanggalKembali),
       'tanggal_dikembalikan': null,
       'alasan': reason,
       'status': BorrowingStatus.pending.firestoreValue,
       'catatan_admin': null,
+      'catatan_persetujuan': null,
+      'catatan_serah_terima': null,
+      'catatan_pengembalian': null,
       'kondisi_kembali': null,
       'created_at': FieldValue.serverTimestamp(),
     });
   }
 
-  /// UPDATE (mahasiswa): batalkan pengajuan yang masih pending.
-  Future<void> cancelBorrowing(String borrowId) async {
+  /// UPDATE (mahasiswa): batalkan pengajuan yang masih pending secara atomik.
+  Future<void> cancelBorrowing(String borrowId, {String? userId}) async {
     final ref = _borrowings.doc(borrowId);
-    final snap = await ref.get();
-    if (!snap.exists) throw const BorrowFailure('Transaksi tidak ditemukan.');
-    if (snap.data()?['status'] != 'pending') {
-      throw const BorrowFailure(
-        'Hanya pengajuan berstatus Menunggu yang dapat dibatalkan.',
-      );
-    }
-    await ref.update({'status': BorrowingStatus.cancelled.firestoreValue});
-  }
-
-  /// ADMIN: pending -> approved. Jadwal dicek ulang agar tidak terjadi
-  /// double-booking antar pengajuan yang masuk bersamaan.
-  Future<void> approveBorrowing(BorrowingRecord record, {String? note}) async {
-    final itemSnap = await _items.doc(record.itemId).get();
-    if (!itemSnap.exists) {
-      throw const BorrowFailure('Data alat sudah tidak tersedia.');
-    }
-    final item = InventoryItem.fromDoc(itemSnap);
-    final schedule = await _activeSchedule(record.itemId);
-    final check = evaluateBorrowRequest(
-      stokTotal: item.stokTotal,
-      // Saat persetujuan, batasnya stok total pada rentang tanggal itu.
-      stokTersedia: item.stokTotal,
-      jumlah: record.jumlah,
-      tanggalPinjam: record.tanggalPinjam,
-      tanggalKembali: record.tanggalKembali,
-      existing: schedule.where((b) => b.id != record.id).map(
-            (b) => ReservedRange(
-              start: b.tanggalPinjam,
-              end: b.tanggalKembali,
-              jumlah: b.jumlah,
-            ),
-          ),
-    );
-    if (!check.isValid) throw BorrowFailure(check.message);
-
-    final ref = _borrowings.doc(record.id);
     await _db.runTransaction((tx) async {
       final snap = await tx.get(ref);
-      if (snap.data()?['status'] != 'pending') {
+      if (!snap.exists) {
+        throw const BorrowFailure('Transaksi tidak ditemukan.');
+      }
+      final data = snap.data() ?? const <String, dynamic>{};
+      if (userId != null && data['user_id'] != userId) {
+        throw const BorrowFailure(
+          'Anda tidak berhak membatalkan pengajuan ini.',
+        );
+      }
+      if (data['status'] != BorrowingStatus.pending.firestoreValue) {
+        throw const BorrowFailure(
+          'Hanya pengajuan berstatus Menunggu yang dapat dibatalkan.',
+        );
+      }
+      tx.update(ref, {'status': BorrowingStatus.cancelled.firestoreValue});
+    });
+  }
+
+  /// ADMIN: pending -> approved secara atomik pada dokumen item & borrowing
+  /// untuk mencegah double-booking saat persetujuan bersamaan.
+  Future<void> approveBorrowing(BorrowingRecord record, {String? note}) async {
+    final legacyActive = await _legacyActiveSchedule(record.itemId);
+    final itemRef = _items.doc(record.itemId);
+    final borrowRef = _borrowings.doc(record.id);
+    final cleanedNote = _cleanNote(note);
+
+    await _db.runTransaction((tx) async {
+      final borrowSnap = await tx.get(borrowRef);
+      if (!borrowSnap.exists) {
+        throw const BorrowFailure('Transaksi tidak ditemukan.');
+      }
+      final currentBorrow = BorrowingRecord.fromDoc(borrowSnap);
+      if (currentBorrow.status != BorrowingStatus.pending) {
         throw const BorrowFailure('Pengajuan ini sudah diproses.');
       }
-      tx.update(ref, {
+
+      final itemSnap = await tx.get(itemRef);
+      if (!itemSnap.exists) {
+        throw const BorrowFailure('Data alat sudah tidak tersedia.');
+      }
+      final item = InventoryItem.fromDoc(itemSnap);
+      if (item.isArchived) {
+        throw const BorrowFailure('Alat ini sudah diarsipkan dari inventaris.');
+      }
+
+      // Gabungkan `active_schedules` pada item dengan data aktif lama (bila ada).
+      final merged = <String, ItemScheduleEntry>{...item.activeSchedules};
+      for (final legacy in legacyActive) {
+        merged.putIfAbsent(
+          legacy.id,
+          () => ItemScheduleEntry(
+            id: legacy.id,
+            jumlah: legacy.jumlah,
+            tanggalPinjam: legacy.tanggalPinjam,
+            tanggalKembali: legacy.tanggalKembali,
+            status: legacy.status,
+          ),
+        );
+      }
+      merged.remove(currentBorrow.id);
+
+      final check = evaluateBorrowRequest(
+        stokTotal: item.stokTotal,
+        stokTersedia: item.stokTersedia,
+        stokRusak: item.stokRusak,
+        kondisi: item.kondisi,
+        jumlah: currentBorrow.jumlah,
+        tanggalPinjam: currentBorrow.tanggalPinjam,
+        tanggalKembali: currentBorrow.tanggalKembali,
+        existing: merged.values.map((s) => s.toReservedRange()),
+      );
+      if (!check.isValid) throw BorrowFailure(check.message);
+
+      final approvedEntry = ItemScheduleEntry(
+        id: currentBorrow.id,
+        jumlah: currentBorrow.jumlah,
+        tanggalPinjam: currentBorrow.tanggalPinjam,
+        tanggalKembali: currentBorrow.tanggalKembali,
+        status: BorrowingStatus.approved,
+      );
+
+      tx.update(itemRef, {
+        'active_schedules.${currentBorrow.id}': approvedEntry.toMap(),
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+      tx.update(borrowRef, {
         'status': BorrowingStatus.approved.firestoreValue,
-        'catatan_admin': _cleanNote(note),
+        'catatan_persetujuan': cleanedNote,
+        'catatan_admin': cleanedNote,
       });
     });
   }
@@ -192,11 +247,55 @@ class BorrowService {
     final ref = _borrowings.doc(borrowId);
     await _db.runTransaction((tx) async {
       final snap = await tx.get(ref);
-      if (snap.data()?['status'] != 'pending') {
+      if (!snap.exists) {
+        throw const BorrowFailure('Transaksi tidak ditemukan.');
+      }
+      if (snap.data()?['status'] != BorrowingStatus.pending.firestoreValue) {
         throw const BorrowFailure('Pengajuan ini sudah diproses.');
       }
       tx.update(ref, {
         'status': BorrowingStatus.rejected.firestoreValue,
+        'catatan_persetujuan': reason,
+        'catatan_admin': reason,
+      });
+    });
+  }
+
+  /// ADMIN: approved -> cancelled (untuk peminjam yang tidak mengambil alat / no-show).
+  Future<void> cancelApprovedBorrowing(
+    String borrowId, {
+    required String note,
+  }) async {
+    final reason = note.trim();
+    if (reason.isEmpty) {
+      throw const BorrowFailure('Alasan pembatalan wajib diisi.');
+    }
+    final borrowRef = _borrowings.doc(borrowId);
+
+    await _db.runTransaction((tx) async {
+      final borrowSnap = await tx.get(borrowRef);
+      if (!borrowSnap.exists) {
+        throw const BorrowFailure('Transaksi tidak ditemukan.');
+      }
+      final record = BorrowingRecord.fromDoc(borrowSnap);
+      if (record.status != BorrowingStatus.approved) {
+        throw const BorrowFailure(
+          'Pembatalan admin hanya untuk pengajuan berstatus Disetujui.',
+        );
+      }
+
+      final itemRef = _items.doc(record.itemId);
+      final itemSnap = await tx.get(itemRef);
+      if (itemSnap.exists) {
+        tx.update(itemRef, {
+          'active_schedules.${record.id}': FieldValue.delete(),
+          'updated_at': FieldValue.serverTimestamp(),
+        });
+      }
+
+      tx.update(borrowRef, {
+        'status': BorrowingStatus.cancelled.firestoreValue,
+        'catatan_pengembalian': reason,
         'catatan_admin': reason,
       });
     });
@@ -228,20 +327,34 @@ class BorrowService {
           'menyerahkan ${record.jumlah} unit.',
         );
       }
+
+      final borrowedEntry = ItemScheduleEntry(
+        id: record.id,
+        jumlah: record.jumlah,
+        tanggalPinjam: record.tanggalPinjam,
+        tanggalKembali: record.tanggalKembali,
+        status: BorrowingStatus.borrowed,
+      );
+
       tx.update(itemRef, {
         'stok_tersedia': item.stokTersedia - record.jumlah,
+        'active_schedules.${record.id}': borrowedEntry.toMap(),
         'updated_at': FieldValue.serverTimestamp(),
       });
       final update = <String, dynamic>{
         'status': BorrowingStatus.borrowed.firestoreValue,
       };
       final cleaned = _cleanNote(note);
-      if (cleaned != null) update['catatan_admin'] = cleaned;
+      if (cleaned != null) {
+        update['catatan_serah_terima'] = cleaned;
+        update['catatan_admin'] = cleaned;
+      }
       tx.update(borrowRef, update);
     });
   }
 
-  /// ADMIN: borrowed -> returned. Mengembalikan stok & mencatat kondisi.
+  /// ADMIN: borrowed -> returned. Mengembalikan stok layak pakai, mencatat
+  /// unit rusak (jika ada), dan menghapus jadwal aktif pada item.
   Future<void> returnItem(
     String borrowId, {
     required String kondisiKembali,
@@ -264,13 +377,30 @@ class BorrowService {
 
       if (itemSnap.exists) {
         final item = InventoryItem.fromDoc(itemSnap);
+        final isDamaged = kondisiKembali == 'Rusak';
+        final newDamaged = isDamaged
+            ? (item.stokRusak + record.jumlah).clamp(0, item.stokTotal)
+            : item.stokRusak;
+        final newUsable = item.stokTotal - newDamaged;
+        final newAvailable = isDamaged
+            ? item.stokTersedia.clamp(0, newUsable)
+            : restoreStock(
+                stokTersedia: item.stokTersedia,
+                jumlah: record.jumlah,
+                stokTotal: item.stokTotal,
+                stokRusak: newDamaged,
+              );
+        final newCondition = isDamaged
+            ? (newDamaged >= item.stokTotal
+                  ? 'Rusak'
+                  : worseCondition(item.kondisi, 'Rusak Ringan'))
+            : worseCondition(item.kondisi, kondisiKembali);
+
         tx.update(itemRef, {
-          'stok_tersedia': restoreStock(
-            stokTersedia: item.stokTersedia,
-            jumlah: record.jumlah,
-            stokTotal: item.stokTotal,
-          ),
-          'kondisi': worseCondition(item.kondisi, kondisiKembali),
+          'stok_tersedia': newAvailable,
+          'stok_rusak': newDamaged,
+          'kondisi': newCondition,
+          'active_schedules.${record.id}': FieldValue.delete(),
           'updated_at': FieldValue.serverTimestamp(),
         });
       }
@@ -278,12 +408,70 @@ class BorrowService {
       final update = <String, dynamic>{
         'status': BorrowingStatus.returned.firestoreValue,
         'kondisi_kembali': kondisiKembali,
-        'tanggal_dikembalikan': Timestamp.now(),
+        'tanggal_dikembalikan': FieldValue.serverTimestamp(),
       };
       final cleaned = _cleanNote(note);
-      if (cleaned != null) update['catatan_admin'] = cleaned;
+      if (cleaned != null) {
+        update['catatan_pengembalian'] = cleaned;
+        update['catatan_admin'] = cleaned;
+      }
       tx.update(borrowRef, update);
     });
+  }
+
+  /// Sinkronisasi idempoten `items/{itemId}.active_schedules` dari data
+  /// `borrowings` yang berstatus `approved`/`borrowed` (migrasi data lama).
+  Future<void> syncActiveSchedules({
+    required List<InventoryItem> items,
+    required List<BorrowingRecord> borrowings,
+  }) async {
+    final desiredByItem = <String, Map<String, ItemScheduleEntry>>{};
+    for (final b in borrowings) {
+      if (!b.status.reservesStock) continue;
+      desiredByItem.putIfAbsent(b.itemId, () => {})[b.id] = ItemScheduleEntry(
+        id: b.id,
+        jumlah: b.jumlah,
+        tanggalPinjam: b.tanggalPinjam,
+        tanggalKembali: b.tanggalKembali,
+        status: b.status,
+      );
+    }
+
+    final batch = _db.batch();
+    var updates = 0;
+
+    for (final item in items) {
+      final desired = desiredByItem[item.id] ?? const {};
+      if (_schedulesEqual(item.activeSchedules, desired)) continue;
+      batch.update(_items.doc(item.id), {
+        'active_schedules': {
+          for (final entry in desired.entries) entry.key: entry.value.toMap(),
+        },
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+      updates++;
+    }
+
+    if (updates > 0) await batch.commit();
+  }
+
+  bool _schedulesEqual(
+    Map<String, ItemScheduleEntry> a,
+    Map<String, ItemScheduleEntry> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final key in a.keys) {
+      final left = a[key];
+      final right = b[key];
+      if (right == null || left == null) return false;
+      if (left.jumlah != right.jumlah ||
+          left.status != right.status ||
+          left.tanggalPinjam != right.tanggalPinjam ||
+          left.tanggalKembali != right.tanggalKembali) {
+        return false;
+      }
+    }
+    return true;
   }
 
   String? _cleanNote(String? note) {

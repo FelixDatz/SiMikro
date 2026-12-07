@@ -90,7 +90,7 @@ Seluruh data dummy telah diganti dengan `StreamBuilder` ke Cloud Firestore.
 
 ## Setup Akun Admin & Data Awal
 
-1. Deploy rules: `firebase deploy --only firestore:rules` (atau salin `firestore.rules` ke Firebase Console > Firestore > Rules).
+1. Deploy rules & indexes: `firebase deploy --only firestore:rules,firestore:indexes` (atau salin `firestore.rules` ke Firebase Console > Firestore > Rules).
 2. Daftar akun melalui halaman **Daftar** di aplikasi (otomatis `role: student`).
 3. Di Firebase Console > Firestore > `users/{uid}`, ubah field `role` menjadi `admin` untuk akun pengurus.
 4. Login sebagai admin, lalu tekan **Isi Data Awal** (Dashboard/Inventaris kosong) atau **Profil > Seeder Data Awal Inventaris** untuk mengisi 6 alat awal.
@@ -123,9 +123,14 @@ Menyimpan data inventaris.
 | `kategori` | Kategori alat |
 | `deskripsi` | Deskripsi alat |
 | `stok_total` | Jumlah seluruh stok |
-| `stok_tersedia` | Jumlah stok yang tersedia |
+| `stok_tersedia` | Jumlah stok layak yang tersedia saat ini |
+| `stok_rusak` | Jumlah unit berstatus rusak (tidak dipinjamkan) |
 | `kondisi` | Kondisi alat |
 | `image_url` | URL gambar alat |
+| `is_archived` | Penanda arsip (soft-delete) bila alat memiliki riwayat |
+| `active_schedules` | Peta jadwal aktif anonim untuk pengecekan bentrok |
+| `created_at` | Waktu pembuatan item |
+| `updated_at` | Waktu pembaruan terakhir |
 
 ### `borrowings`
 
@@ -135,6 +140,7 @@ Menyimpan data transaksi peminjaman.
 |---|---|
 | `user_id` | ID pengguna yang meminjam |
 | `nama_peminjam` | Nama peminjam |
+| `nim` | NIM peminjam |
 | `item_id` | ID inventaris |
 | `nama_alat` | Nama alat yang dipinjam |
 | `jumlah` | Jumlah alat yang dipinjam |
@@ -143,7 +149,10 @@ Menyimpan data transaksi peminjaman.
 | `tanggal_dikembalikan` | Tanggal aktual pengembalian |
 | `alasan` | Tujuan peminjaman |
 | `status` | Status transaksi |
-| `catatan_admin` | Catatan dari admin |
+| `catatan_admin` | Catatan terbaru dari admin |
+| `catatan_persetujuan` | Catatan saat persetujuan / penolakan |
+| `catatan_serah_terima` | Catatan saat serah terima barang |
+| `catatan_pengembalian` | Catatan saat pengembalian / pembatalan |
 | `kondisi_kembali` | Kondisi alat saat dikembalikan |
 | `created_at` | Waktu pengajuan |
 
@@ -233,12 +242,12 @@ flutter test
 - [x] Membuat struktur awal project Flutter.
 - [x] Menyiapkan konfigurasi dasar Android.
 - [x] Memastikan `flutter analyze` berhasil tanpa masalah.
-- [x] Memastikan pengujian awal `flutter test` berhasil.
-- [ ] Menyiapkan Android Emulator.
-- [ ] Mengintegrasikan Firebase Authentication.
-- [ ] Mengintegrasikan Cloud Firestore.
-- [ ] Mengimplementasikan fitur aplikasi.
-- [ ] Melakukan pengujian dan validasi fitur.
+- [x] Memastikan pengujian `flutter test` berhasil.
+- [x] Mengintegrasikan Firebase Authentication.
+- [x] Mengintegrasikan Cloud Firestore & Security Rules.
+- [x] Mengimplementasikan fitur aplikasi (Mahasiswa & Admin).
+- [ ] Menyiapkan Android Emulator & release signing build.
+- [ ] Melakukan pengujian end-to-end dan validasi fitur di perangkat.
 
 Status di atas menggambarkan kondisi awal pengembangan dan akan diperbarui seiring kemajuan project.
 

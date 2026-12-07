@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../models/borrow_model.dart';
 import '../models/item_model.dart';
 import '../models/user_model.dart';
 import '../services/borrow_service.dart';
@@ -23,18 +22,25 @@ class ItemDetailScreen extends StatefulWidget {
 }
 
 class _ItemDetailScreenState extends State<ItemDetailScreen> {
-  late final Stream<InventoryItem?> _itemStream =
-      ItemService().itemStream(widget.itemId);
-  late final Stream<List<BorrowingRecord>> _scheduleStream =
-      BorrowService().activeScheduleStream(widget.itemId);
+  final _itemService = ItemService();
+  final _borrowService = BorrowService();
+  late Stream<InventoryItem?> _itemStream =
+      _itemService.itemStream(widget.itemId);
+  late Stream<List<ItemScheduleEntry>> _scheduleStream =
+      _borrowService.activeScheduleStream(widget.itemId);
+
+  void _retry() {
+    setState(() {
+      _itemStream = _itemService.itemStream(widget.itemId);
+      _scheduleStream = _borrowService.activeScheduleStream(widget.itemId);
+    });
+  }
 
   void _openBorrowForm(InventoryItem item) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => BorrowingFormScreen(
-          user: widget.user,
-          initialItemId: item.id,
-        ),
+        builder: (_) =>
+            BorrowingFormScreen(user: widget.user, initialItemId: item.id),
       ),
     );
   }
@@ -52,11 +58,13 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           body: SafeArea(
             child: Builder(
               builder: (context) {
-                if (snap.hasError) return ErrorStateView(error: snap.error);
+                if (snap.hasError) {
+                  return ErrorStateView(error: snap.error, onRetry: _retry);
+                }
                 if (snap.connectionState == ConnectionState.waiting) {
                   return const LoadingView(message: 'Memuat detail alat...');
                 }
-                if (item == null) {
+                if (item == null || item.isArchived) {
                   return Padding(
                     padding: const EdgeInsets.all(AppSpacing.lg),
                     child: Column(
@@ -114,8 +122,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                               height: 224,
                               width: double.infinity,
                               decoration: BoxDecoration(
-                                color:
-                                    AppColors.sandBeige.withValues(alpha: 0.40),
+                                color: AppColors.sandBeige.withValues(
+                                  alpha: 0.40,
+                                ),
                                 border: const Border(
                                   bottom: BorderSide(
                                     color: AppColors.outlineVariant,
@@ -127,7 +136,14 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                   ? Image.network(
                                       item.imageUrl!,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => Center(
+                                      loadingBuilder:
+                                          (context, child, progress) {
+                                        if (progress == null) return child;
+                                        return const Center(
+                                          child: CircularProgressIndicator(),
+                                        );
+                                      },
+                                      errorBuilder: (_, _, _) => Center(
                                         child: ItemAvatar(
                                           kategori: item.kategori,
                                           imageUrl: null,
@@ -179,12 +195,14 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                 vertical: AppSpacing.md,
                               ),
                               decoration: BoxDecoration(
-                                color:
-                                    AppColors.sandBeige.withValues(alpha: 0.25),
+                                color: AppColors.sandBeige.withValues(
+                                  alpha: 0.25,
+                                ),
                                 border: Border(
                                   top: BorderSide(
-                                    color: AppColors.outlineVariant
-                                        .withValues(alpha: 0.70),
+                                    color: AppColors.outlineVariant.withValues(
+                                      alpha: 0.70,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -197,7 +215,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'KETERSEDIAAN',
+                                        'KETERSEDIAAN HARI INI',
                                         style: theme.textTheme.labelSmall
                                             ?.copyWith(
                                           color: AppColors.onSurfaceVariant,
@@ -226,8 +244,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                       color: isGood
                                           ? AppColors.primaryContainer
                                           : AppColors.sandBeige,
-                                      borderRadius:
-                                          BorderRadius.circular(AppRadius.sm),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.sm,
+                                      ),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -287,7 +306,21 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                           ),
                           const Divider(height: 1),
                           _SpecRow(
-                            label: 'Tersedia',
+                            label: 'Layak Pakai',
+                            value: '${item.stokLayak} Unit',
+                            isMono: true,
+                          ),
+                          if (item.stokRusak > 0) ...[
+                            const Divider(height: 1),
+                            _SpecRow(
+                              label: 'Unit Rusak',
+                              value: '${item.stokRusak} Unit',
+                              isMono: true,
+                            ),
+                          ],
+                          const Divider(height: 1),
+                          _SpecRow(
+                            label: 'Tersedia Saat Ini',
                             value: '${item.stokTersedia} Unit',
                             isMono: true,
                           ),
@@ -298,17 +331,14 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                             isMono: true,
                           ),
                           const Divider(height: 1),
-                          _SpecRow(
-                            label: 'Kategori',
-                            value: item.kategori,
-                          ),
+                          _SpecRow(label: 'Kategori', value: item.kategori),
                         ],
                       ),
                     ),
                     const SizedBox(height: AppSpacing.lg),
 
                     // 4. Jadwal Terpakai Real-time
-                    StreamBuilder<List<BorrowingRecord>>(
+                    StreamBuilder<List<ItemScheduleEntry>>(
                       stream: _scheduleStream,
                       builder: (context, scheduleSnap) {
                         final schedules = scheduleSnap.data ?? const [];
@@ -334,10 +364,12 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                               Container(
                                 padding: const EdgeInsets.all(AppSpacing.md),
                                 decoration: BoxDecoration(
-                                  color: AppColors.sandBeige
-                                      .withValues(alpha: 0.20),
-                                  borderRadius:
-                                      BorderRadius.circular(AppRadius.md),
+                                  color: AppColors.sandBeige.withValues(
+                                    alpha: 0.20,
+                                  ),
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.md,
+                                  ),
                                   border: Border.all(
                                     color: AppColors.outlineVariant,
                                   ),
@@ -357,8 +389,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                   ),
                                   decoration: BoxDecoration(
                                     color: AppColors.warmLinen,
-                                    borderRadius:
-                                        BorderRadius.circular(AppRadius.md),
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.md,
+                                    ),
                                     border: Border.all(
                                       color: AppColors.outlineVariant,
                                     ),
@@ -367,8 +400,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                     dense: true,
                                     title: Text(
                                       '${rec.jumlah} unit terpakai',
-                                      style:
-                                          theme.textTheme.bodyMedium?.copyWith(
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
@@ -379,8 +412,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                       ),
                                       style: theme.textTheme.bodySmall,
                                     ),
-                                    trailing:
-                                        BorrowingStatusBadge.fromRecord(rec),
+                                    trailing: BorrowingStatusBadge.fromSchedule(
+                                      rec,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -393,55 +427,67 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               },
             ),
           ),
-          bottomNavigationBar: item != null && !widget.user.isAdmin
-              ? SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.lg,
-                      AppSpacing.sm,
-                      AppSpacing.lg,
-                      AppSpacing.md,
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.all(AppSpacing.sm),
-                      decoration: BoxDecoration(
-                        color: AppColors.warmLinen,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(color: AppColors.outlineVariant),
-                      ),
-                      child: FilledButton(
-                        onPressed: item.isAvailable
-                            ? () => _openBorrowForm(item)
-                            : null,
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.lg,
-                            vertical: AppSpacing.md,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(AppRadius.sm),
-                          ),
+          bottomNavigationBar:
+              item != null && !item.isArchived && !widget.user.isAdmin
+                  ? SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.lg,
+                          AppSpacing.sm,
+                          AppSpacing.lg,
+                          AppSpacing.md,
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              item.isAvailable
-                                  ? 'Ajukan Peminjaman'
-                                  : 'Stok Sedang Habis',
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                color: AppColors.onPrimary,
+                        child: Container(
+                          padding: const EdgeInsets.all(AppSpacing.sm),
+                          decoration: BoxDecoration(
+                            color: AppColors.warmLinen,
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                            border: Border.all(color: AppColors.outlineVariant),
+                          ),
+                          child: FilledButton(
+                            onPressed: item.canBorrow
+                                ? () => _openBorrowForm(item)
+                                : null,
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.lg,
+                                vertical: AppSpacing.md,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.sm,
+                                ),
                               ),
                             ),
-                            const Icon(Icons.arrow_forward, size: 20),
-                          ],
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  item.canBorrow
+                                      ? (item.isAvailable
+                                            ? 'Ajukan Peminjaman'
+                                            : 'Ajukan Jadwal Lain')
+                                      : 'Alat Sedang Rusak',
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: item.canBorrow
+                                        ? AppColors.onPrimary
+                                        : AppColors.onSurfaceVariant,
+                                  ),
+                                ),
+                                Icon(
+                                  item.canBorrow
+                                      ? Icons.arrow_forward
+                                      : Icons.build_circle_outlined,
+                                  size: 20,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                )
-              : null,
+                    )
+                  : null,
         );
       },
     );
@@ -567,8 +613,9 @@ class _SpecRow extends StatelessWidget {
               style: theme.textTheme.bodySmall?.copyWith(
                 fontFamily: isMono ? 'monospace' : null,
                 color: AppColors.charcoalOlive,
-                fontFeatures:
-                    isMono ? const [FontFeature.tabularFigures()] : null,
+                fontFeatures: isMono
+                    ? const [FontFeature.tabularFigures()]
+                    : null,
               ),
             ),
           ),

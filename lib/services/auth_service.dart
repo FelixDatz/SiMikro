@@ -33,25 +33,30 @@ class AuthService {
   }
 
   /// Registrasi mahasiswa: buat akun Auth lalu simpan profil `role: student`.
+  /// Jika penyimpanan Firestore gagal, akun Auth baru dicoba dihapus agar
+  /// pengguna tidak terjebak pada status `email-already-in-use`.
   Future<UserModel> register({
     required String nama,
     required String nim,
     required String email,
     required String password,
   }) async {
+    User? createdUser;
     try {
       final credential = await _auth.createUserWithEmailAndPassword(
         email: email.trim(),
         password: password,
       );
       final user = credential.user!;
+      createdUser = user;
       await user.updateDisplayName(nama.trim());
 
+      final resolvedEmail = (user.email ?? email).trim();
       final profile = UserModel(
         id: user.uid,
         nama: nama.trim(),
         nim: nim.trim(),
-        email: email.trim(),
+        email: resolvedEmail,
         role: UserRole.student,
         createdAt: DateTime.now(),
       );
@@ -63,6 +68,13 @@ class AuthService {
     } on FirebaseAuthException catch (e) {
       throw AuthFailure(_mapAuthError(e));
     } on FirebaseException catch (e) {
+      if (createdUser != null) {
+        try {
+          await createdUser.delete();
+        } catch (_) {
+          // Jika gagal rollback, SplashScreen tetap menyediakan fallback profil.
+        }
+      }
       throw AuthFailure('Gagal menyimpan profil: ${e.message ?? e.code}');
     }
   }
@@ -81,8 +93,10 @@ class AuthService {
   /// Membuat ulang dokumen profil jika akun Auth ada tetapi dokumen
   /// `users/{uid}` belum ada (mis. akun dibuat manual di Console).
   Future<void> createMissingProfile(User user) async {
+    final display = user.displayName?.trim() ?? '';
+    final fallbackName = user.email?.split('@').first ?? 'Pengguna';
     await _users.doc(user.uid).set({
-      'nama': user.displayName ?? user.email?.split('@').first ?? 'Pengguna',
+      'nama': display.isNotEmpty ? display : fallbackName,
       'nim': '-',
       'email': user.email ?? '',
       'role': UserRole.student.firestoreValue,

@@ -21,7 +21,7 @@ class DefaultFirebaseOptions {
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        return web;
+        return android;
       case TargetPlatform.iOS:
         throw UnsupportedError(
           'DefaultFirebaseOptions have not been configured for ios - '
@@ -48,6 +48,14 @@ class DefaultFirebaseOptions {
         );
     }
   }
+
+  static const FirebaseOptions android = FirebaseOptions(
+    apiKey: 'AIzaSyDDOEzbhZo2ioZYEywQTOaHbwQka7252ZQ',
+    appId: '1:941639367865:android:6c757bfc4251e16ea52f68',
+    messagingSenderId: '941639367865',
+    projectId: 'simikro-bc8b3',
+    storageBucket: 'simikro-bc8b3.firebasestorage.app',
+  );
 
   static const FirebaseOptions web = FirebaseOptions(
     apiKey: 'AIzaSyD7it-7pBlbUvIJKDJL3AiM_CalpxmHRvA',

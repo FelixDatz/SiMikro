@@ -11,7 +11,6 @@ import '../utils/date_formatter.dart';
 import '../widgets/inventory_catalog_view.dart';
 import '../widgets/state_views.dart';
 import '../widgets/status_badge.dart';
-import 'borrowing_form_screen.dart';
 import 'borrowing_main_screen.dart';
 
 enum _HistoryView {
@@ -32,10 +31,10 @@ class StudentMainScreen extends StatefulWidget {
 }
 
 class _StudentMainScreenState extends State<StudentMainScreen> {
+  final _itemService = ItemService();
   final _borrowService = BorrowService();
-  late final Stream<List<InventoryItem>> _itemsStream =
-      ItemService().itemsStream();
-  late final Stream<List<BorrowingRecord>> _myBorrowingsStream =
+  late Stream<List<InventoryItem>> _itemsStream = _itemService.itemsStream();
+  late Stream<List<BorrowingRecord>> _myBorrowingsStream =
       _borrowService.userBorrowingsStream(widget.user.id);
 
   int _currentIndex = 0;
@@ -49,21 +48,17 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
     'Profil Mahasiswa',
   ];
 
+  void _retry() {
+    setState(() {
+      _itemsStream = _itemService.itemsStream();
+      _myBorrowingsStream = _borrowService.userBorrowingsStream(widget.user.id);
+    });
+  }
+
   void _openBorrowingMain() {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => BorrowingMainScreen(user: widget.user),
-      ),
-    );
-  }
-
-  void _openBorrowForm({String? itemId}) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => BorrowingFormScreen(
-          user: widget.user,
-          initialItemId: itemId,
-        ),
       ),
     );
   }
@@ -94,7 +89,10 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
     if (!mounted || confirmed != true) return;
 
     try {
-      await _borrowService.cancelBorrowing(record.id);
+      await _borrowService.cancelBorrowing(
+        record.id,
+        userId: widget.user.id,
+      );
       if (mounted) showAppSnack(context, 'Pengajuan peminjaman dibatalkan.');
     } catch (e) {
       if (mounted) showAppSnack(context, friendlyError(e), error: true);
@@ -138,6 +136,7 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
                 if (itemSnap.hasError || borrowSnap.hasError) {
                   return ErrorStateView(
                     error: itemSnap.error ?? borrowSnap.error,
+                    onRetry: _retry,
                   );
                 }
                 if (_currentIndex != 3 &&
@@ -362,9 +361,9 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
         ),
         const SizedBox(height: AppSpacing.sm),
         _HomeMenuCard(
-          title: 'Riwayat & Profil',
+          title: 'Riwayat Peminjaman',
           description:
-              'Kelola ringkasan aktivitas mahasiswa, riwayat transaksi, dan pantau status pengajuan.',
+              'Pantau status pengajuan, catatan admin, dan riwayat transaksi peminjaman Anda.',
           isExpanded: _menuExpanded[2],
           onToggleExpand: () =>
               setState(() => _menuExpanded[2] = !_menuExpanded[2]),
@@ -611,8 +610,7 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
                               ),
                             ),
                           ],
-                          if (record.catatanAdmin != null &&
-                              record.catatanAdmin!.isNotEmpty) ...[
+                          if (record.stageNotes.isNotEmpty) ...[
                             const SizedBox(height: AppSpacing.sm),
                             Container(
                               width: double.infinity,
@@ -627,9 +625,21 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
                                       .withValues(alpha: 0.60),
                                 ),
                               ),
-                              child: Text(
-                                'Catatan Admin: ${record.catatanAdmin}',
-                                style: theme.textTheme.bodySmall,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: record.stageNotes
+                                    .map(
+                                      (entry) => Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 2,
+                                        ),
+                                        child: Text(
+                                          '${entry.label}: ${entry.text}',
+                                          style: theme.textTheme.bodySmall,
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
                               ),
                             ),
                           ],
@@ -826,52 +836,6 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
     );
   }
 }
-
-class _MiniStatCard extends StatelessWidget {
-  const _MiniStatCard({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
-        child: Column(
-          children: [
-            Text(
-              value,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 
 class _EditorialMetricCell extends StatelessWidget {
   const _EditorialMetricCell({required this.value, required this.label});

@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Firestore Security Rules - SiMikro (HMP Mikroptik)
-// Deploy: firebase deploy --only firestore:rules
+// Deploy: firebase deploy --only firestore:rules,firestore:indexes
 // atau salin isi file ini ke Firebase Console > Firestore Database > Rules.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -20,6 +20,100 @@ service cloud.firestore {
         && userDoc().data.role == 'admin';
     }
 
+    function itemExists(itemId) {
+      return exists(/databases/$(database)/documents/items/$(itemId));
+    }
+
+    function itemDoc(itemId) {
+      return get(/databases/$(database)/documents/items/$(itemId));
+    }
+
+    function validItem(data) {
+      return data.nama_alat is string
+        && data.nama_alat.size() > 0
+        && data.kategori is string
+        && data.kategori.size() > 0
+        && data.deskripsi is string
+        && data.deskripsi.size() > 0
+        && data.stok_total is int
+        && data.stok_total > 0
+        && data.stok_tersedia is int
+        && data.stok_tersedia >= 0
+        && data.stok_tersedia <= data.stok_total
+        && (!('stok_rusak' in data)
+            || (data.stok_rusak is int
+                && data.stok_rusak >= 0
+                && data.stok_rusak <= data.stok_total
+                && data.stok_tersedia <= (data.stok_total - data.stok_rusak)))
+        && (!('is_archived' in data) || data.is_archived is bool)
+        && data.kondisi in ['Baik', 'Rusak Ringan', 'Rusak'];
+    }
+
+    function validBorrowingCreate(data) {
+      return data.keys().hasAll([
+          'user_id',
+          'nama_peminjam',
+          'nim',
+          'item_id',
+          'nama_alat',
+          'jumlah',
+          'tanggal_pinjam',
+          'tanggal_kembali',
+          'alasan',
+          'status',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'user_id',
+          'nama_peminjam',
+          'nim',
+          'item_id',
+          'nama_alat',
+          'jumlah',
+          'tanggal_pinjam',
+          'tanggal_kembali',
+          'tanggal_dikembalikan',
+          'alasan',
+          'status',
+          'catatan_admin',
+          'catatan_persetujuan',
+          'catatan_serah_terima',
+          'catatan_pengembalian',
+          'kondisi_kembali',
+          'created_at'
+        ])
+        && data.user_id == request.auth.uid
+        && data.nama_peminjam is string
+        && data.nama_peminjam.size() > 0
+        && data.nim is string
+        && data.nim.size() > 0
+        && data.item_id is string
+        && data.item_id.size() > 0
+        && itemExists(data.item_id)
+        && (!('is_archived' in itemDoc(data.item_id).data)
+            || itemDoc(data.item_id).data.is_archived == false)
+        && data.nama_alat is string
+        && data.nama_alat.size() > 0
+        && data.jumlah is int
+        && data.jumlah > 0
+        && ((!('stok_rusak' in itemDoc(data.item_id).data)
+             && data.jumlah <= itemDoc(data.item_id).data.stok_total)
+            || ('stok_rusak' in itemDoc(data.item_id).data
+                && data.jumlah <= (itemDoc(data.item_id).data.stok_total - itemDoc(data.item_id).data.stok_rusak)))
+        && data.tanggal_pinjam is timestamp
+        && data.tanggal_kembali is timestamp
+        && data.tanggal_kembali >= data.tanggal_pinjam
+        && data.alasan is string
+        && data.alasan.size() >= 5
+        && data.status == 'pending'
+        && (!('tanggal_dikembalikan' in data) || data.tanggal_dikembalikan == null)
+        && (!('catatan_admin' in data) || data.catatan_admin == null)
+        && (!('catatan_persetujuan' in data) || data.catatan_persetujuan == null)
+        && (!('catatan_serah_terima' in data) || data.catatan_serah_terima == null)
+        && (!('catatan_pengembalian' in data) || data.catatan_pengembalian == null)
+        && (!('kondisi_kembali' in data) || data.kondisi_kembali == null);
+    }
+
     // ---------------- users ----------------
     match /users/{uid} {
       // Pemilik membaca profilnya sendiri; admin membaca semua profil.
@@ -28,45 +122,63 @@ service cloud.firestore {
       // Registrasi: hanya boleh membuat dokumen uid sendiri dengan role student.
       allow create: if isSignedIn()
         && request.auth.uid == uid
+        && request.resource.data.keys().hasAll([
+             'nama', 'nim', 'email', 'role', 'created_at'
+           ])
+        && request.resource.data.keys().hasOnly([
+             'nama', 'nim', 'email', 'role', 'created_at'
+           ])
+        && request.resource.data.nama is string
+        && request.resource.data.nama.size() >= 1
+        && request.resource.data.nim is string
+        && request.resource.data.nim.size() >= 1
+        && request.resource.data.email is string
         && request.resource.data.role == 'student';
 
-      // Pemilik boleh memperbarui profil tetapi tidak boleh mengubah role.
+      // Pemilik boleh memperbarui nama/nim tetapi tidak boleh mengubah role/email.
       // Admin boleh memperbarui semua profil (termasuk mengangkat admin).
       allow update: if isAdmin()
         || (isSignedIn()
             && request.auth.uid == uid
-            && request.resource.data.role == resource.data.role);
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['nama', 'nim'])
+            && request.resource.data.nama is string
+            && request.resource.data.nama.size() >= 3
+            && request.resource.data.nim is string
+            && request.resource.data.nim.size() >= 3);
 
       allow delete: if isAdmin();
     }
 
     // ---------------- items ----------------
     match /items/{itemId} {
+      // Semua pengguna login membaca katalog & jadwal ketersediaan alat
+      // (`active_schedules` di items tidak memuat data pribadi peminjam).
       allow read: if isSignedIn();
-      allow create, update, delete: if isAdmin();
+      allow create: if isAdmin() && validItem(request.resource.data);
+      allow update: if isAdmin() && (
+        validItem(request.resource.data)
+        || request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['active_schedules', 'updated_at', 'is_archived'])
+      );
+      allow delete: if isAdmin();
     }
 
     // ---------------- borrowings ----------------
     match /borrowings/{borrowId} {
-      // Mahasiswa membaca miliknya sendiri. Jadwal aktif (approved/borrowed)
-      // boleh dibaca semua pengguna login untuk pengecekan bentrok jadwal.
-      // Admin membaca seluruh data.
+      // Mahasiswa hanya membaca miliknya sendiri; admin membaca seluruh data.
       allow read: if isSignedIn() && (
         isAdmin()
         || resource.data.user_id == request.auth.uid
-        || resource.data.status in ['approved', 'borrowed']
       );
 
       // Mahasiswa membuat pengajuan atas namanya sendiri, status awal pending.
-      allow create: if isSignedIn()
-        && request.resource.data.user_id == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.jumlah is int
-        && request.resource.data.jumlah > 0;
+      allow create: if isSignedIn() && validBorrowingCreate(request.resource.data);
 
       // Mahasiswa hanya boleh membatalkan (pending -> cancelled) miliknya.
       // Admin boleh memperbarui seluruh peminjaman (approve, reject,
-      // serah terima, pengembalian).
+      // batalkan approved, serah terima, pengembalian).
       allow update: if isAdmin()
         || (isSignedIn()
             && resource.data.user_id == request.auth.uid

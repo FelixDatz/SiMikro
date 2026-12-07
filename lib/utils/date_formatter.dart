@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 const _indonesianMonths = [
   'Jan',
   'Feb',
@@ -14,6 +16,11 @@ const _indonesianMonths = [
 ];
 
 DateTime dateOnly(DateTime date) => DateTime(date.year, date.month, date.day);
+
+/// Menyimpan tanggal kalender pada pukul 12:00 UTC agar tidak bergeser hari
+/// saat dibaca dari zona waktu berbeda (WIB/WITA/WIT/UTC).
+Timestamp dateToUtcNoonTimestamp(DateTime date) =>
+    Timestamp.fromDate(DateTime.utc(date.year, date.month, date.day, 12));
 
 String formatDate(DateTime date) {
   final month = _indonesianMonths[date.month - 1];

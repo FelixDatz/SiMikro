@@ -65,6 +65,9 @@ class BorrowingRecord {
     required this.alasan,
     required this.status,
     this.catatanAdmin,
+    this.catatanPersetujuan,
+    this.catatanSerahTerima,
+    this.catatanPengembalian,
     this.kondisiKembali,
     required this.createdAt,
   });
@@ -82,20 +85,52 @@ class BorrowingRecord {
   final String alasan;
   final BorrowingStatus status;
   final String? catatanAdmin;
+  final String? catatanPersetujuan;
+  final String? catatanSerahTerima;
+  final String? catatanPengembalian;
   final String? kondisiKembali;
   final DateTime createdAt;
 
   /// Terlambat jika masih dipinjam dan hari ini sudah melewati tanggal kembali.
-  bool get isOverdue => status == BorrowingStatus.borrowed &&
+  bool get isOverdue =>
+      status == BorrowingStatus.borrowed &&
       daysOverdue(tanggalKembali, DateTime.now()) > 0;
 
   int get overdueDays => status == BorrowingStatus.borrowed
       ? daysOverdue(tanggalKembali, DateTime.now())
       : 0;
 
+  /// Ringkasan catatan per tahap (mundur ke `catatanAdmin` untuk data lama).
+  List<({String label, String text})> get stageNotes {
+    final notes = <({String label, String text})>[];
+    if (catatanPersetujuan != null) {
+      notes.add((
+        label: status == BorrowingStatus.rejected
+            ? 'Alasan Penolakan'
+            : 'Catatan Persetujuan',
+        text: catatanPersetujuan!,
+      ));
+    }
+    if (catatanSerahTerima != null) {
+      notes.add((label: 'Catatan Serah Terima', text: catatanSerahTerima!));
+    }
+    if (catatanPengembalian != null) {
+      notes.add((
+        label: status == BorrowingStatus.cancelled
+            ? 'Alasan Pembatalan'
+            : 'Catatan Pengembalian',
+        text: catatanPengembalian!,
+      ));
+    }
+    if (notes.isEmpty && catatanAdmin != null) {
+      notes.add((label: 'Catatan Admin', text: catatanAdmin!));
+    }
+    return notes;
+  }
+
   factory BorrowingRecord.fromMap(String id, Map<String, dynamic> data) {
-    final now = DateTime.now();
-    final pinjam = parseDate(data['tanggal_pinjam']) ?? now;
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0);
+    final pinjam = parseDate(data['tanggal_pinjam']) ?? epoch;
     return BorrowingRecord(
       id: id,
       userId: parseString(data['user_id']),
@@ -110,8 +145,11 @@ class BorrowingRecord {
       alasan: parseString(data['alasan']),
       status: BorrowingStatus.fromValue(data['status']),
       catatanAdmin: parseNullableString(data['catatan_admin']),
+      catatanPersetujuan: parseNullableString(data['catatan_persetujuan']),
+      catatanSerahTerima: parseNullableString(data['catatan_serah_terima']),
+      catatanPengembalian: parseNullableString(data['catatan_pengembalian']),
       kondisiKembali: parseNullableString(data['kondisi_kembali']),
-      createdAt: parseDate(data['created_at']) ?? now,
+      createdAt: parseDate(data['created_at']) ?? epoch,
     );
   }
 

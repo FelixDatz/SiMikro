@@ -35,14 +35,15 @@ class AdminMainScreen extends StatefulWidget {
 class _AdminMainScreenState extends State<AdminMainScreen> {
   final _itemService = ItemService();
   final _borrowService = BorrowService();
-  late final Stream<List<InventoryItem>> _itemsStream =
-      _itemService.itemsStream();
-  late final Stream<List<BorrowingRecord>> _borrowingsStream =
+  late Stream<List<InventoryItem>> _itemsStream = _itemService.itemsStream();
+  late Stream<List<BorrowingRecord>> _borrowingsStream =
       _borrowService.allBorrowingsStream();
 
   int _currentIndex = 0;
   String _inventoryCategory = 'Semua';
   bool _seeding = false;
+  bool _syncingSchedules = false;
+  String? _lastSyncSignature;
   _AdminRequestFilter _requestFilter = _AdminRequestFilter.all;
   final _inventorySearchController = TextEditingController();
 
@@ -62,6 +63,46 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     super.dispose();
   }
 
+  void _retry() {
+    setState(() {
+      _itemsStream = _itemService.itemsStream();
+      _borrowingsStream = _borrowService.allBorrowingsStream();
+      _lastSyncSignature = null;
+    });
+  }
+
+  void _maybeSyncSchedules(
+    List<InventoryItem> items,
+    List<BorrowingRecord> borrowings,
+  ) {
+    if (_syncingSchedules || items.isEmpty) return;
+    final activeIds = borrowings
+        .where((b) => b.status.reservesStock)
+        .map((b) => '${b.id}:${b.status.name}')
+        .join(',');
+    final itemKeys = items
+        .map((i) => '${i.id}:${i.activeSchedules.keys.join("|")}')
+        .join(';');
+    final sig = '$activeIds#$itemKeys';
+    if (_lastSyncSignature == sig) return;
+    _lastSyncSignature = sig;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || _syncingSchedules) return;
+      _syncingSchedules = true;
+      try {
+        await _borrowService.syncActiveSchedules(
+          items: items,
+          borrowings: borrowings,
+        );
+      } catch (_) {
+        // Sinkronisasi jadwal bersifat best-effort saat admin membuka panel.
+      } finally {
+        _syncingSchedules = false;
+      }
+    });
+  }
+
   void _showFeedback(String message, {bool error = false}) {
     if (!mounted) return;
     showAppSnack(context, message, error: error);
@@ -71,17 +112,26 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
   Future<void> _runAction(
     Future<void> Function() action,
     String successMessage,
-  ) async {
+  ) =>
+      _runActionWithMessage(() async {
+        await action();
+        return successMessage;
+      });
+
+  Future<void> _runActionWithMessage(Future<String> Function() action) async {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const Center(child: CircularProgressIndicator()),
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: Center(child: CircularProgressIndicator()),
+      ),
     );
     try {
-      await action();
+      final message = await action();
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
-      _showFeedback(successMessage);
+      _showFeedback(message);
     } catch (e) {
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
@@ -110,10 +160,11 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         icon: Icon(Icons.delete_outline, color: Colors.red.shade700),
-        title: const Text('Hapus Alat?'),
+        title: const Text('Hapus / Arsipkan Alat?'),
         content: Text(
-          '"${item.namaAlat}" akan dihapus permanen dari inventaris. '
-          'Penghapusan ditolak jika alat masih disetujui/sedang dipinjam.',
+          '"${item.namaAlat}" akan dihapus permanen bila belum pernah dipinjam, '
+          'atau diarsipkan bila memiliki riwayat transaksi selesai. '
+          'Ditolak jika masih ada pengajuan menunggu, disetujui, atau dipinjam.',
         ),
         actions: [
           TextButton(
@@ -131,10 +182,12 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
       ),
     );
     if (!mounted || confirmed != true) return;
-    await _runAction(
-      () => _itemService.deleteItem(item.id),
-      'Alat "${item.namaAlat}" berhasil dihapus.',
-    );
+    await _runActionWithMessage(() async {
+      final archived = await _itemService.deleteItem(item.id);
+      return archived
+          ? 'Alat "${item.namaAlat}" diarsipkan karena memiliki riwayat transaksi.'
+          : 'Alat "${item.namaAlat}" berhasil dihapus.';
+    });
   }
 
   Future<void> _confirmLogout() async {
@@ -280,6 +333,67 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     );
   }
 
+  Future<void> _showCancelApprovedDialog(BorrowingRecord record) async {
+    final noteController = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Batalkan Peminjaman Disetujui?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Batalkan persetujuan ${record.jumlah} unit ${record.namaAlat} '
+                  'atas nama ${record.namaPeminjam} (mis. peminjam tidak datang mengambil)?',
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: noteController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Alasan Pembatalan',
+                    hintText: 'Contoh: Peminjam tidak mengambil alat sesuai jadwal',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Kembali'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.red.shade700,
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Batalkan'),
+            ),
+          ],
+        );
+      },
+    );
+
+    final note = noteController.text;
+    noteController.dispose();
+
+    if (!mounted || confirmed != true) return;
+    if (note.trim().isEmpty) {
+      _showFeedback('Alasan pembatalan wajib diisi.', error: true);
+      return;
+    }
+
+    await _runAction(
+      () => _borrowService.cancelApprovedBorrowing(record.id, note: note),
+      'Persetujuan dibatalkan dan jadwal alat telah dibebaskan.',
+    );
+  }
+
   Future<void> _showReturnDialog(BorrowingRecord record) async {
     final noteController = TextEditingController();
     var selectedCondition = 'Baik';
@@ -371,6 +485,9 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     final totalController = TextEditingController(
       text: existing != null ? '${existing.stokTotal}' : '1',
     );
+    final damagedController = TextEditingController(
+      text: existing != null ? '${existing.stokRusak}' : '0',
+    );
     final imageController = TextEditingController(
       text: existing?.imageUrl ?? '',
     );
@@ -456,14 +573,37 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                               },
                             ),
                           ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: damagedController,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Unit Rusak',
+                                border: OutlineInputBorder(),
+                              ),
+                              validator: (v) {
+                                final damaged = int.tryParse(v?.trim() ?? '');
+                                final total =
+                                    int.tryParse(totalController.text.trim()) ??
+                                    0;
+                                if (damaged == null || damaged < 0) {
+                                  return 'Minimal 0';
+                                }
+                                if (total > 0 && damaged > total) {
+                                  return 'Maks $total';
+                                }
+                                return null;
+                              },
+                            ),
+                          ),
                         ],
                       ),
                       if (existing != null) ...[
                         const SizedBox(height: 6),
                         Text(
-                          'Saat ini ${existing.stokTersedia}/${existing.stokTotal} tersedia, '
-                          '${existing.stokDipinjam} unit sedang dipinjam. Stok tersedia '
-                          'disesuaikan otomatis mengikuti stok total baru.',
+                          'Saat ini ${existing.stokTersedia}/${existing.stokLayak} layak tersedia, '
+                          '${existing.stokRusak} rusak, ${existing.stokDipinjam} unit dipinjam.',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -477,11 +617,8 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                           border: OutlineInputBorder(),
                         ),
                         validator: (v) {
-                          final text = v?.trim() ?? '';
-                          if (text.isEmpty) return null;
-                          final uri = Uri.tryParse(text);
-                          if (uri == null || !uri.hasScheme) {
-                            return 'URL tidak valid.';
+                          if (!ItemService.isValidImageUrl(v)) {
+                            return 'Gunakan URL http:// atau https:// yang valid.';
                           }
                           return null;
                         },
@@ -531,11 +668,13 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     final nama = nameController.text.trim();
     final deskripsi = descController.text.trim();
     final stokTotal = int.tryParse(totalController.text.trim()) ?? 0;
+    final stokRusak = int.tryParse(damagedController.text.trim()) ?? 0;
     final imageUrl = imageController.text.trim();
 
     nameController.dispose();
     descController.dispose();
     totalController.dispose();
+    damagedController.dispose();
     imageController.dispose();
 
     if (!mounted || saved != true) return;
@@ -547,6 +686,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
           kategori: selectedCategory,
           deskripsi: deskripsi,
           stokTotal: stokTotal,
+          stokRusak: stokRusak,
           kondisi: selectedCondition,
           imageUrl: imageUrl,
         ),
@@ -560,6 +700,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
           kategori: selectedCategory,
           deskripsi: deskripsi,
           stokTotal: stokTotal,
+          stokRusak: stokRusak,
           kondisi: selectedCondition,
           imageUrl: imageUrl,
         ),
@@ -584,6 +725,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                 if (itemSnap.hasError || borrowSnap.hasError) {
                   return ErrorStateView(
                     error: itemSnap.error ?? borrowSnap.error,
+                    onRetry: _retry,
                   );
                 }
                 if (_currentIndex != 3 &&
@@ -595,6 +737,9 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                 final items = itemSnap.data ?? const <InventoryItem>[];
                 final borrowings =
                     borrowSnap.data ?? const <BorrowingRecord>[];
+                if (itemSnap.hasData && borrowSnap.hasData) {
+                  _maybeSyncSchedules(items, borrowings);
+                }
                 return switch (_currentIndex) {
                   0 => _buildDashboardTab(context, items, borrowings),
                   1 => _buildRequestsTab(context, borrowings),
@@ -992,6 +1137,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
               onApprove: () => _showDecisionDialog(record, approve: true),
               onReject: () => _showDecisionDialog(record, approve: false),
               onHandOver: () => _showHandOverDialog(record),
+              onCancelApproved: () => _showCancelApprovedDialog(record),
               onReturn: () => _showReturnDialog(record),
             ),
           ),
@@ -1039,6 +1185,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
               onApprove: () => _showDecisionDialog(record, approve: true),
               onReject: () => _showDecisionDialog(record, approve: false),
               onHandOver: () => _showHandOverDialog(record),
+              onCancelApproved: () => _showCancelApprovedDialog(record),
               onReturn: () => _showReturnDialog(record),
             ),
           ),
@@ -1096,6 +1243,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
               onApprove: () => _showDecisionDialog(record, approve: true),
               onReject: () => _showDecisionDialog(record, approve: false),
               onHandOver: () => _showHandOverDialog(record),
+              onCancelApproved: () => _showCancelApprovedDialog(record),
               onReturn: () => _showReturnDialog(record),
             ),
           ),
@@ -1123,7 +1271,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     }).toList();
 
     final activeItemIds = borrowings
-        .where((b) => b.status.reservesStock)
+        .where((b) => b.status.isActive)
         .map((b) => b.itemId)
         .toSet();
 
@@ -1249,9 +1397,11 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                     children: [
                       StockBadge(
                         tersedia: item.stokTersedia,
-                        total: item.stokTotal,
+                        total: item.stokLayak,
                       ),
                       ConditionBadge(kondisi: item.kondisi),
+                      if (item.stokRusak > 0)
+                        ConditionBadge(kondisi: '${item.stokRusak} Unit Rusak'),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -1416,6 +1566,7 @@ class _TransactionActionCard extends StatelessWidget {
     required this.onApprove,
     required this.onReject,
     required this.onHandOver,
+    required this.onCancelApproved,
     required this.onReturn,
   });
 
@@ -1423,6 +1574,7 @@ class _TransactionActionCard extends StatelessWidget {
   final VoidCallback onApprove;
   final VoidCallback onReject;
   final VoidCallback onHandOver;
+  final VoidCallback onCancelApproved;
   final VoidCallback onReturn;
 
   @override
@@ -1503,12 +1655,16 @@ class _TransactionActionCard extends StatelessWidget {
                 ),
               ),
             ],
-            if (record.catatanAdmin != null &&
-                record.catatanAdmin!.isNotEmpty) ...[
+            if (record.stageNotes.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text(
-                'Catatan: ${record.catatanAdmin}',
-                style: theme.textTheme.bodySmall,
+              ...record.stageNotes.map(
+                (entry) => Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text(
+                    '${entry.label}: ${entry.text}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
               ),
             ],
             if (record.status == BorrowingStatus.returned &&
@@ -1545,13 +1701,24 @@ class _TransactionActionCard extends StatelessWidget {
               ),
             ] else if (record.status == BorrowingStatus.approved) ...[
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: onHandOver,
-                  icon: const Icon(Icons.handshake_outlined, size: 18),
-                  label: const Text('Serah Terima Barang'),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: onCancelApproved,
+                      icon: const Icon(Icons.block, size: 18),
+                      label: const Text('Batalkan'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: onHandOver,
+                      icon: const Icon(Icons.handshake_outlined, size: 18),
+                      label: const Text('Serah Terima'),
+                    ),
+                  ),
+                ],
               ),
             ] else if (record.status == BorrowingStatus.borrowed) ...[
               const SizedBox(height: 12),
