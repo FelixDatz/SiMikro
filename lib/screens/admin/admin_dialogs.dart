@@ -7,6 +7,7 @@ import 'package:printing/printing.dart';
 import '../../models/borrow_model.dart';
 import '../../models/item_model.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/borrow_rules.dart';
 import '../../utils/image_codec.dart';
 import '../../utils/report_exporter.dart';
 import '../../widgets/status_badge.dart';
@@ -69,14 +70,61 @@ Future<String?> showCancelApprovedDialog(
   );
 }
 
-Future<({String kondisi, String note})?> showReturnDialog(
+class ReturnDialogResult {
+  const ReturnDialogResult({
+    required this.kondisi,
+    required this.note,
+    required this.dendaTerlambat,
+    required this.dendaKerusakan,
+    required this.dendaLunas,
+  });
+
+  final String kondisi;
+  final String note;
+  final int dendaTerlambat;
+  final int dendaKerusakan;
+  final bool dendaLunas;
+
+  int get totalDenda => dendaTerlambat + dendaKerusakan;
+}
+
+Future<ReturnDialogResult?> showReturnDialog(
   BuildContext context,
   BorrowingRecord record,
 ) {
-  return showDialog<({String kondisi, String note})>(
+  return showDialog<ReturnDialogResult>(
     context: context,
     builder: (_) => _ReturnDialog(record: record),
   );
+}
+
+Future<bool> showMarkFinePaidDialog(
+  BuildContext context,
+  BorrowingRecord record,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      backgroundColor: AppColors.warmLinen,
+      icon: const Icon(Icons.payments_outlined, color: AppColors.deepOlive),
+      title: const Text('Konfirmasi Pelunasan Denda'),
+      content: Text(
+        'Tandai denda sebesar ${formatRupiah(record.totalDenda)} untuk peminjaman '
+        '${record.namaAlat} oleh ${record.namaPeminjam} sebagai sudah lunas?',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('Tandai Lunas'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
 }
 
 Future<bool> showDeleteItemDialog(
@@ -287,55 +335,173 @@ class _ReturnDialog extends StatefulWidget {
 }
 
 class _ReturnDialogState extends State<_ReturnDialog> {
+  final _formKey = GlobalKey<FormState>();
   final _noteController = TextEditingController();
+  final _damageFineController = TextEditingController(text: '0');
   String _selectedCondition = 'Baik';
+  bool _dendaLunas = false;
+
+  late final FineCalculation _lateCalc = calculateReturnFine(
+    tanggalKembali: widget.record.tanggalKembali,
+    jumlah: widget.record.jumlah,
+    kondisiKembali: 'Baik',
+  );
+
+  int get _damageFine {
+    final parsed = int.tryParse(_damageFineController.text.trim()) ?? 0;
+    return parsed < 0 ? 0 : parsed;
+  }
 
   @override
   void dispose() {
     _noteController.dispose();
+    _damageFineController.dispose();
     super.dispose();
+  }
+
+  void _selectCondition(String option) {
+    setState(() {
+      _selectedCondition = option;
+      final defaultFine = defaultDamageFine(option, widget.record.jumlah);
+      _damageFineController.text = '$defaultFine';
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lateFine = _lateCalc.lateFine;
+    final damageFine = _damageFine;
+    final totalFine = lateFine + damageFine;
+
     return AlertDialog(
       backgroundColor: AppColors.warmLinen,
       title: const Text('Catat Pengembalian Alat'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Terima kembali ${widget.record.jumlah} unit ${widget.record.namaAlat} dari ${widget.record.namaPeminjam}.',
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Terima kembali ${widget.record.jumlah} unit ${widget.record.namaAlat} dari ${widget.record.namaPeminjam}.',
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Kondisi Alat Saat Dikembalikan',
+                  style: theme.textTheme.labelLarge,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: kItemConditions.map((option) {
+                    return ChoiceChip(
+                      label: Text(option),
+                      selected: _selectedCondition == option,
+                      onSelected: (_) => _selectCondition(option),
+                    );
+                  }).toList(),
+                ),
+                if (_selectedCondition != 'Baik') ...[
+                  const SizedBox(height: AppSpacing.md),
+                  TextFormField(
+                    controller: _damageFineController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Denda Kerusakan (Rp)',
+                      helperText:
+                          'Otomatis sesuai kondisi, dapat disesuaikan admin.',
+                    ),
+                    validator: (v) {
+                      final parsed = int.tryParse(v?.trim() ?? '');
+                      if (parsed == null || parsed < 0) {
+                        return 'Masukkan nominal denda valid (>= 0).';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.md),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: totalFine > 0
+                        ? AppColors.error.withValues(alpha: 0.08)
+                        : AppColors.sandBeige.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    border: Border.all(
+                      color: totalFine > 0
+                          ? AppColors.error.withValues(alpha: 0.35)
+                          : AppColors.outlineVariant,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'RINCIAN DENDA',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: totalFine > 0
+                              ? AppColors.error
+                              : AppColors.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _lateCalc.overdueDays > 0
+                            ? 'Keterlambatan (${_lateCalc.overdueDays} hr × ${widget.record.jumlah} unit): ${formatRupiah(lateFine)}'
+                            : 'Keterlambatan: Rp0 (tepat waktu)',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      Text(
+                        'Kerusakan ($_selectedCondition): ${formatRupiah(damageFine)}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const Divider(height: 12),
+                      Text(
+                        'Total Denda: ${formatRupiah(totalFine)}',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: totalFine > 0
+                              ? AppColors.error
+                              : AppColors.charcoalOlive,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (totalFine > 0) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _dendaLunas,
+                    onChanged: (value) =>
+                        setState(() => _dendaLunas = value ?? false),
+                    title: const Text(
+                      'Denda sudah dibayar lunas saat pengembalian',
+                    ),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.md),
+                TextField(
+                  controller: _noteController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Catatan Pengembalian (opsional)',
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              'Kondisi Alat Saat Dikembalikan',
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: kItemConditions.map((option) {
-                return ChoiceChip(
-                  label: Text(option),
-                  selected: _selectedCondition == option,
-                  onSelected: (_) =>
-                      setState(() => _selectedCondition = option),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            TextField(
-              controller: _noteController,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Catatan Pengembalian (opsional)',
-              ),
-            ),
-          ],
+          ),
         ),
       ),
       actions: [
@@ -344,10 +510,19 @@ class _ReturnDialogState extends State<_ReturnDialog> {
           child: const Text('Batal'),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop((
-            kondisi: _selectedCondition,
-            note: _noteController.text,
-          )),
+          onPressed: () {
+            if (_formKey.currentState?.validate() ?? false) {
+              Navigator.of(context).pop(
+                ReturnDialogResult(
+                  kondisi: _selectedCondition,
+                  note: _noteController.text,
+                  dendaTerlambat: lateFine,
+                  dendaKerusakan: damageFine,
+                  dendaLunas: totalFine == 0 ? true : _dendaLunas,
+                ),
+              );
+            }
+          },
           child: const Text('Selesaikan'),
         ),
       ],

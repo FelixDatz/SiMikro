@@ -4,6 +4,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../models/borrow_model.dart';
+import 'borrow_rules.dart';
 import 'date_formatter.dart';
 
 /// Mengamankan teks untuk format CSV sesuai RFC-4180.
@@ -23,7 +24,7 @@ String buildBorrowingsCsv(List<BorrowingRecord> records) {
   buffer.writeln(
     'ID,Tanggal Pengajuan,Nama Peminjam,NIM,Nama Alat,Jumlah,'
     'Tanggal Pinjam,Tanggal Kembali,Tanggal Dikembalikan,Status,'
-    'Kondisi Kembali,Alasan,Catatan Admin',
+    'Kondisi Kembali,Total Denda,Status Denda,Alasan,Catatan Admin',
   );
 
   for (final r in records) {
@@ -31,6 +32,9 @@ String buildBorrowingsCsv(List<BorrowingRecord> records) {
     final statusText = r.isOverdue
         ? '${r.status.label} (Terlambat ${r.overdueDays} hari)'
         : r.status.label;
+    final fineText = r.hasFine ? formatRupiah(r.totalDenda) : 'Rp0';
+    final fineStatus =
+        r.hasFine ? (r.dendaLunas ? 'Lunas' : 'Belum Lunas') : '-';
     final row = [
       r.id,
       formatDate(r.createdAt),
@@ -43,6 +47,8 @@ String buildBorrowingsCsv(List<BorrowingRecord> records) {
       r.tanggalDikembalikan != null ? formatDate(r.tanggalDikembalikan!) : '-',
       statusText,
       r.kondisiKembali ?? '-',
+      fineText,
+      fineStatus,
       r.alasan,
       notes.isEmpty ? '-' : notes,
     ].map(csvEscape).join(',');
@@ -79,11 +85,15 @@ Future<Uint8List> buildBorrowingsPdf({
   final returnedCount =
       records.where((r) => r.status == BorrowingStatus.returned).length;
   final overdueCount = records.where((r) => r.isOverdue).length;
+  final totalFines = records.fold<int>(0, (sum, r) => sum + r.totalDenda);
 
   final rows = records.map((r) {
     final notes = r.stageNotes.map((n) => '${n.label}: ${n.text}').join('; ');
     final statusLabel =
         r.isOverdue ? '${r.status.label} (+${r.overdueDays}h)' : r.status.label;
+    final fineLabel = r.hasFine
+        ? '${formatRupiah(r.totalDenda)} (${r.dendaLunas ? 'Lunas' : 'Belum'})'
+        : '-';
     return [
       r.namaPeminjam,
       r.nim,
@@ -92,6 +102,7 @@ Future<Uint8List> buildBorrowingsPdf({
       formatDateRange(r.tanggalPinjam, r.tanggalKembali),
       statusLabel,
       r.kondisiKembali ?? '-',
+      fineLabel,
       notes.isEmpty ? '-' : notes,
     ];
   }).toList();
@@ -166,6 +177,7 @@ Future<Uint8List> buildBorrowingsPdf({
               _pdfMetric('Dipinjam', '$borrowedCount', charcoal, mutedText),
               _pdfMetric('Selesai', '$returnedCount', charcoal, mutedText),
               _pdfMetric('Terlambat', '$overdueCount', charcoal, mutedText),
+              _pdfMetric('Total Denda', formatRupiah(totalFines), charcoal, mutedText),
             ],
           ),
         ),
@@ -194,6 +206,7 @@ Future<Uint8List> buildBorrowingsPdf({
               'Jadwal',
               'Status',
               'Kondisi',
+              'Denda',
               'Catatan',
             ],
             data: rows,
@@ -211,14 +224,15 @@ Future<Uint8List> buildBorrowingsPdf({
             ),
             border: pw.TableBorder.all(color: sandBeige, width: 0.7),
             columnWidths: const {
-              0: pw.FlexColumnWidth(2.0),
-              1: pw.FlexColumnWidth(1.2),
-              2: pw.FlexColumnWidth(2.2),
-              3: pw.FlexColumnWidth(0.7),
-              4: pw.FlexColumnWidth(2.2),
-              5: pw.FlexColumnWidth(1.5),
-              6: pw.FlexColumnWidth(1.2),
-              7: pw.FlexColumnWidth(2.5),
+              0: pw.FlexColumnWidth(1.8),
+              1: pw.FlexColumnWidth(1.1),
+              2: pw.FlexColumnWidth(2.0),
+              3: pw.FlexColumnWidth(0.6),
+              4: pw.FlexColumnWidth(2.0),
+              5: pw.FlexColumnWidth(1.4),
+              6: pw.FlexColumnWidth(1.1),
+              7: pw.FlexColumnWidth(1.6),
+              8: pw.FlexColumnWidth(2.1),
             },
           ),
       ],

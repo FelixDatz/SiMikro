@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../models/item_model.dart';
 import '../models/user_model.dart';
 import '../screens/item_detail_screen.dart';
+import '../services/borrow_service.dart';
+import '../services/item_service.dart';
 import '../theme/app_theme.dart';
 import 'state_views.dart';
 import 'status_badge.dart';
@@ -14,6 +16,9 @@ class InventoryCatalogView extends StatefulWidget {
     required this.user,
     this.header,
     this.showHeader = true,
+    this.onBorrowingSubmitted,
+    this.itemService,
+    this.borrowService,
   });
 
   /// Data item real-time dari StreamBuilder induk.
@@ -21,6 +26,9 @@ class InventoryCatalogView extends StatefulWidget {
   final UserModel user;
   final Widget? header;
   final bool showHeader;
+  final VoidCallback? onBorrowingSubmitted;
+  final ItemService? itemService;
+  final BorrowService? borrowService;
 
   @override
   State<InventoryCatalogView> createState() => _InventoryCatalogViewState();
@@ -37,12 +45,20 @@ class _InventoryCatalogViewState extends State<InventoryCatalogView> {
     super.dispose();
   }
 
-  void _openDetail(InventoryItem item) {
-    Navigator.of(context).push(
+  Future<void> _openDetail(InventoryItem item) async {
+    final submitted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => ItemDetailScreen(itemId: item.id, user: widget.user),
+        builder: (_) => ItemDetailScreen(
+          itemId: item.id,
+          user: widget.user,
+          itemService: widget.itemService,
+          borrowService: widget.borrowService,
+        ),
       ),
     );
+    if (mounted && submitted == true) {
+      widget.onBorrowingSubmitted?.call();
+    }
   }
 
   @override

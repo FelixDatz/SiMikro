@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/borrow_model.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/borrow_rules.dart';
 import '../../utils/date_formatter.dart';
 import '../../widgets/status_badge.dart';
 
@@ -15,6 +16,7 @@ class TransactionActionCard extends StatelessWidget {
     required this.onHandOver,
     required this.onCancelApproved,
     required this.onReturn,
+    this.onMarkFinePaid,
   });
 
   final BorrowingRecord record;
@@ -23,6 +25,7 @@ class TransactionActionCard extends StatelessWidget {
   final VoidCallback onHandOver;
   final VoidCallback onCancelApproved;
   final VoidCallback onReturn;
+  final VoidCallback? onMarkFinePaid;
 
   @override
   Widget build(BuildContext context) {
@@ -104,7 +107,8 @@ class TransactionActionCard extends StatelessWidget {
                         ),
                       ),
                       child: Text(
-                        'Terlambat ${record.overdueDays} hari (batas ${formatDate(record.tanggalKembali)})',
+                        'Terlambat ${record.overdueDays} hari (batas ${formatDate(record.tanggalKembali)}) · '
+                        'Estimasi denda ${formatRupiah(record.estimatedCurrentLateFine)}',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: AppColors.error,
                           fontWeight: FontWeight.w600,
@@ -153,12 +157,18 @@ class TransactionActionCard extends StatelessWidget {
                       ),
                     ),
                   ],
+                  if (record.status == BorrowingStatus.returned &&
+                      record.hasFine) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _AdminFineSummaryBox(record: record),
+                  ],
                 ],
               ),
             ),
             if (record.status == BorrowingStatus.pending ||
                 record.status == BorrowingStatus.approved ||
-                record.status == BorrowingStatus.borrowed)
+                record.status == BorrowingStatus.borrowed ||
+                (record.hasUnpaidFine && onMarkFinePaid != null))
               Container(
                 padding: const EdgeInsets.all(AppSpacing.sm),
                 decoration: BoxDecoration(
@@ -222,12 +232,78 @@ class TransactionActionCard extends StatelessWidget {
       );
     }
 
+    if (record.status == BorrowingStatus.returned && record.hasUnpaidFine) {
+      return SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          onPressed: onMarkFinePaid,
+          icon: const Icon(Icons.payments_outlined, size: 18),
+          label: const Text('Tandai Denda Lunas'),
+        ),
+      );
+    }
+
     return SizedBox(
       width: double.infinity,
       child: FilledButton.tonalIcon(
         onPressed: onReturn,
         icon: const Icon(Icons.assignment_return_outlined, size: 18),
         label: const Text('Catat Pengembalian'),
+      ),
+    );
+  }
+}
+
+class _AdminFineSummaryBox extends StatelessWidget {
+  const _AdminFineSummaryBox({required this.record});
+
+  final BorrowingRecord record;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isPaid = record.dendaLunas;
+    final accentColor = isPaid ? AppColors.success : AppColors.error;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: accentColor.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(color: accentColor.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Total Denda: ${formatRupiah(record.totalDenda)}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: accentColor,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                isPaid ? 'Lunas' : 'Belum Lunas',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: accentColor,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Terlambat (${record.hariTerlambat} hr): ${formatRupiah(record.dendaTerlambat)} · '
+            'Kerusakan: ${formatRupiah(record.dendaKerusakan)}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: AppColors.charcoalOlive,
+            ),
+          ),
+        ],
       ),
     );
   }

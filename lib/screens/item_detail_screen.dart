@@ -12,18 +12,27 @@ import 'borrowing_form_screen.dart';
 
 /// Detail barang dengan stok & jadwal terpakai real-time.
 class ItemDetailScreen extends StatefulWidget {
-  const ItemDetailScreen({super.key, required this.itemId, required this.user});
+  const ItemDetailScreen({
+    super.key,
+    required this.itemId,
+    required this.user,
+    this.itemService,
+    this.borrowService,
+  });
 
   final String itemId;
   final UserModel user;
+  final ItemService? itemService;
+  final BorrowService? borrowService;
 
   @override
   State<ItemDetailScreen> createState() => _ItemDetailScreenState();
 }
 
 class _ItemDetailScreenState extends State<ItemDetailScreen> {
-  final _itemService = ItemService();
-  final _borrowService = BorrowService();
+  late final ItemService _itemService = widget.itemService ?? ItemService();
+  late final BorrowService _borrowService =
+      widget.borrowService ?? BorrowService();
   late Stream<InventoryItem?> _itemStream =
       _itemService.itemStream(widget.itemId);
   late Stream<List<ItemScheduleEntry>> _scheduleStream =
@@ -36,13 +45,20 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     });
   }
 
-  void _openBorrowForm(InventoryItem item) {
-    Navigator.of(context).push(
+  Future<void> _openBorrowForm(InventoryItem item) async {
+    final submitted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) =>
-            BorrowingFormScreen(user: widget.user, initialItemId: item.id),
+        builder: (_) => BorrowingFormScreen(
+          user: widget.user,
+          initialItemId: item.id,
+          itemService: widget.itemService,
+          borrowService: widget.borrowService,
+        ),
       ),
     );
+    if (mounted && submitted == true) {
+      Navigator.of(context).pop(true);
+    }
   }
 
   @override

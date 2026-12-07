@@ -498,6 +498,42 @@ class _BorrowingFormScreenState extends State<BorrowingFormScreen> {
                               return null;
                             },
                           ),
+                          const SizedBox(height: AppSpacing.md),
+
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.sm,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.sandBeige.withValues(alpha: 0.35),
+                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                              border: Border.all(
+                                color: AppColors.outlineVariant,
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(
+                                  Icons.payments_outlined,
+                                  size: 16,
+                                  color: AppColors.deepOlive,
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: Text(
+                                    'Ketentuan denda: keterlambatan ${formatRupiah(kLateFinePerDayPerUnit)}/hari/unit; '
+                                    'kerusakan ${formatRupiah(kMinorDamageFinePerUnit)} (Rusak Ringan) atau '
+                                    '${formatRupiah(kMajorDamageFinePerUnit)} (Rusak) per unit.',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: AppColors.charcoalOlive,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                           const SizedBox(height: AppSpacing.lg),
 
                           // Submit Button

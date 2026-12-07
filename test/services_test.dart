@@ -224,5 +224,54 @@ void main() {
       await pumpEventQueue();
       expect(cancelled, 1);
     });
+
+    test('returnItem menghitung denda terlambat/rusak dan markFinePaid melunasi', () async {
+      final today = DateTime.now();
+      await borrowService.createBorrowing(
+        user: student,
+        itemId: itemId,
+        jumlah: 1,
+        tanggalPinjam: today,
+        tanggalKembali: today.add(const Duration(days: 1)),
+        alasan: 'Liputan kegiatan kampus',
+      );
+      var records = await borrowService.allBorrowingsStream().first;
+      final borrowId = records.first.id;
+
+      await borrowService.approveBorrowing(records.first);
+      await pumpEventQueue();
+      await borrowService.handOver(borrowId);
+      await pumpEventQueue();
+
+      await borrowService.returnItem(
+        borrowId,
+        kondisiKembali: 'Rusak Ringan',
+        returnedAt: today.add(const Duration(days: 3)), // terlambat 2 hari
+        note: 'Lensa lecet ringan & telat 2 hari',
+      );
+      await pumpEventQueue();
+
+      records = await borrowService.userBorrowingsStream(student.id).first;
+      final returned = records.first;
+      expect(returned.status, BorrowingStatus.returned);
+      expect(returned.hariTerlambat, 2);
+      expect(returned.dendaTerlambat, 10000);
+      expect(returned.dendaKerusakan, 25000);
+      expect(returned.totalDenda, 35000);
+      expect(returned.dendaLunas, isFalse);
+      expect(returned.hasUnpaidFine, isTrue);
+
+      await borrowService.markFinePaid(borrowId);
+      await pumpEventQueue();
+
+      records = await borrowService.userBorrowingsStream(student.id).first;
+      expect(records.first.dendaLunas, isTrue);
+      expect(records.first.hasUnpaidFine, isFalse);
+
+      await expectLater(
+        () => borrowService.markFinePaid(borrowId),
+        throwsA(isA<BorrowFailure>()),
+      );
+    });
   });
 }

@@ -14,6 +14,7 @@ enum AdminRequestFilter {
   approved('Serah Terima'),
   borrowed('Dipinjam'),
   overdue('Terlambat'),
+  fine('Denda'),
   history('Riwayat');
 
   const AdminRequestFilter(this.label);
@@ -36,6 +37,7 @@ class AdminRequestsTab extends StatefulWidget {
     required this.onHandOver,
     required this.onCancelApproved,
     required this.onReturn,
+    this.onMarkFinePaid,
   });
 
   final List<BorrowingRecord> allBorrowings;
@@ -50,6 +52,7 @@ class AdminRequestsTab extends StatefulWidget {
   final ValueChanged<BorrowingRecord> onHandOver;
   final ValueChanged<BorrowingRecord> onCancelApproved;
   final ValueChanged<BorrowingRecord> onReturn;
+  final ValueChanged<BorrowingRecord>? onMarkFinePaid;
 
   @override
   State<AdminRequestsTab> createState() => _AdminRequestsTabState();
@@ -91,6 +94,7 @@ class _AdminRequestsTabState extends State<AdminRequestsTab> {
         AdminRequestFilter.borrowed =>
           record.status == BorrowingStatus.borrowed,
         AdminRequestFilter.overdue => record.isOverdue,
+        AdminRequestFilter.fine => record.hasFine,
         AdminRequestFilter.history =>
           record.status == BorrowingStatus.returned ||
               record.status == BorrowingStatus.rejected ||
@@ -237,6 +241,9 @@ class _AdminRequestsTabState extends State<AdminRequestsTab> {
               onHandOver: () => widget.onHandOver(record),
               onCancelApproved: () => widget.onCancelApproved(record),
               onReturn: () => widget.onReturn(record),
+              onMarkFinePaid: widget.onMarkFinePaid != null
+                  ? () => widget.onMarkFinePaid!(record)
+                  : null,
             ),
           ),
         const SizedBox(height: AppSpacing.md),

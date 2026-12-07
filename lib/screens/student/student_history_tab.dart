@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/borrow_model.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/borrow_rules.dart';
 import '../../utils/date_formatter.dart';
 import '../../widgets/simikro_brand.dart';
 import '../../widgets/state_views.dart';
@@ -48,6 +49,9 @@ class StudentHistoryTab extends StatelessWidget {
         .where((b) => b.status == BorrowingStatus.returned)
         .length;
 
+    final unpaidTotal = myBorrowings
+        .where((b) => b.hasUnpaidFine)
+        .fold<int>(0, (sum, b) => sum + b.totalDenda);
     final activeCount = myBorrowings.where((b) => b.status.isActive).length;
     final filtered = myBorrowings.where((record) {
       return historyView == StudentHistoryView.active
@@ -67,6 +71,51 @@ class StudentHistoryTab extends StatelessWidget {
           title: 'Peminjaman Saya',
           subtitle: 'Pantau pengajuan dan aktivitas peminjaman',
         ),
+        if (unpaidTotal > 0) ...[
+          const SizedBox(height: AppSpacing.md),
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              color: AppColors.error.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(
+                color: AppColors.error.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.warning_amber_rounded,
+                  color: AppColors.error,
+                  size: 20,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Total Denda Belum Lunas: ${formatRupiah(unpaidTotal)}',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: AppColors.error,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Selesaikan pembayaran denda di sekretariat HMP Mikroptik.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: AppColors.charcoalOlive,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpacing.lg),
         Container(
           decoration: BoxDecoration(
@@ -266,7 +315,8 @@ class _StudentHistoryCard extends StatelessWidget {
                   if (record.isOverdue) ...[
                     const SizedBox(height: AppSpacing.sm),
                     Text(
-                      'Terlambat ${record.overdueDays} hari dari batas pengembalian (${formatDate(record.tanggalKembali)}). Segera kembalikan ke sekretariat.',
+                      'Terlambat ${record.overdueDays} hari dari batas pengembalian (${formatDate(record.tanggalKembali)}) · '
+                      'Estimasi denda ${formatRupiah(record.estimatedCurrentLateFine)}. Segera kembalikan ke sekretariat.',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: AppColors.error,
                         fontWeight: FontWeight.w600,
@@ -311,6 +361,63 @@ class _StudentHistoryCard extends StatelessWidget {
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: AppColors.success,
                         fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (record.status == BorrowingStatus.returned &&
+                      record.hasFine) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(AppSpacing.sm),
+                      decoration: BoxDecoration(
+                        color: (record.dendaLunas
+                                ? AppColors.success
+                                : AppColors.error)
+                            .withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
+                        border: Border.all(
+                          color: (record.dendaLunas
+                                  ? AppColors.success
+                                  : AppColors.error)
+                              .withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Denda: ${formatRupiah(record.totalDenda)}',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: record.dendaLunas
+                                      ? AppColors.success
+                                      : AppColors.error,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                record.dendaLunas ? 'Lunas' : 'Belum Lunas',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: record.dendaLunas
+                                      ? AppColors.success
+                                      : AppColors.error,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Terlambat (${record.hariTerlambat} hr): ${formatRupiah(record.dendaTerlambat)} · '
+                            'Kerusakan: ${formatRupiah(record.dendaKerusakan)}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: AppColors.charcoalOlive,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],

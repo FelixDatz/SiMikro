@@ -7,6 +7,7 @@ import '../services/auth_service.dart';
 import '../services/borrow_service.dart';
 import '../services/item_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/borrow_rules.dart';
 import '../widgets/profile_tab_view.dart';
 import '../widgets/simikro_brand.dart';
 import '../widgets/state_views.dart';
@@ -225,8 +226,22 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
         record.id,
         kondisiKembali: result.kondisi,
         note: result.note,
+        dendaTerlambat: result.dendaTerlambat,
+        dendaKerusakan: result.dendaKerusakan,
+        dendaLunas: result.dendaLunas,
       ),
-      'Pengembalian dicatat dan stok tersedia telah dikembalikan.',
+      result.totalDenda > 0
+          ? 'Pengembalian dicatat dengan denda ${formatRupiah(result.totalDenda)}.'
+          : 'Pengembalian dicatat dan stok tersedia telah dikembalikan.',
+    );
+  }
+
+  Future<void> _handleMarkFinePaid(BorrowingRecord record) async {
+    final confirmed = await showMarkFinePaidDialog(context, record);
+    if (!mounted || !confirmed) return;
+    await _runAction(
+      () => _borrowService.markFinePaid(record.id),
+      'Denda ${formatRupiah(record.totalDenda)} ditandai sudah lunas.',
     );
   }
 
@@ -363,6 +378,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                       onHandOver: _handleHandOver,
                       onCancelApproved: _handleCancelApproved,
                       onReturn: _handleReturn,
+                      onMarkFinePaid: _handleMarkFinePaid,
                     ),
                   1 => AdminRequestsTab(
                       allBorrowings: borrowings,
@@ -382,6 +398,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                       onHandOver: _handleHandOver,
                       onCancelApproved: _handleCancelApproved,
                       onReturn: _handleReturn,
+                      onMarkFinePaid: _handleMarkFinePaid,
                     ),
                   2 => AdminInventoryTab(
                       admin: widget.user,

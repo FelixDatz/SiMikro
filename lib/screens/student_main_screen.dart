@@ -101,12 +101,26 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
     });
   }
 
-  void _openBorrowingMain() {
-    Navigator.of(context).push(
+  void _goToActiveHistory() {
+    setState(() {
+      _historyView = StudentHistoryView.active;
+      _currentIndex = 2;
+    });
+  }
+
+  Future<void> _openBorrowingMain() async {
+    final submitted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => BorrowingMainScreen(user: widget.user),
+        builder: (_) => BorrowingMainScreen(
+          user: widget.user,
+          itemService: _itemService,
+          borrowService: _borrowService,
+        ),
       ),
     );
+    if (mounted && submitted == true) {
+      _goToActiveHistory();
+    }
   }
 
   Future<void> _confirmCancel(BorrowingRecord record) async {
@@ -213,7 +227,13 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
                       onOpenBorrowing: _openBorrowingMain,
                       onOpenHistory: () => setState(() => _currentIndex = 2),
                     ),
-                  1 => InventoryCatalogView(items: items, user: widget.user),
+                  1 => InventoryCatalogView(
+                      items: items,
+                      user: widget.user,
+                      itemService: _itemService,
+                      borrowService: _borrowService,
+                      onBorrowingSubmitted: _goToActiveHistory,
+                    ),
                   2 => StudentHistoryTab(
                       myBorrowings: myBorrowings,
                       historyView: _historyView,

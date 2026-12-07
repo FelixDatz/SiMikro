@@ -509,11 +509,16 @@ class BorrowService {
   }
 
   /// ADMIN: borrowed -> returned. Mengembalikan stok layak pakai, mencatat
-  /// unit rusak (jika ada), dan menghapus jadwal aktif pada item.
+  /// unit rusak (jika ada), menghitung denda keterlambatan/kerusakan, dan
+  /// menghapus jadwal aktif pada item.
   Future<void> returnItem(
     String borrowId, {
     required String kondisiKembali,
     String? note,
+    int? dendaTerlambat,
+    int? dendaKerusakan,
+    bool dendaLunas = false,
+    DateTime? returnedAt,
   }) async {
     final borrowRef = _borrowings.doc(borrowId);
     await _db.runTransaction((tx) async {
@@ -560,10 +565,35 @@ class BorrowService {
         });
       }
 
+      final autoFine = calculateReturnFine(
+        tanggalKembali: record.tanggalKembali,
+        jumlah: record.jumlah,
+        kondisiKembali: kondisiKembali,
+        returnedAt: returnedAt,
+        customDamageFine: dendaKerusakan,
+      );
+      final lateFine = (dendaTerlambat ?? autoFine.lateFine).clamp(
+        0,
+        100000000,
+      );
+      final damageFine = (dendaKerusakan ?? autoFine.damageFine).clamp(
+        0,
+        100000000,
+      );
+      final totalFine = lateFine + damageFine;
+      final isPaid = totalFine == 0 ? true : dendaLunas;
+
       final update = <String, dynamic>{
         'status': BorrowingStatus.returned.firestoreValue,
         'kondisi_kembali': kondisiKembali,
         'tanggal_dikembalikan': FieldValue.serverTimestamp(),
+        'hari_terlambat': autoFine.overdueDays,
+        'denda_terlambat': lateFine,
+        'denda_kerusakan': damageFine,
+        'total_denda': totalFine,
+        'denda_lunas': isPaid,
+        'tanggal_bayar_denda':
+            (totalFine > 0 && isPaid) ? FieldValue.serverTimestamp() : null,
       };
       final cleaned = _cleanNote(note);
       if (cleaned != null) {
@@ -571,6 +601,33 @@ class BorrowService {
         update['catatan_admin'] = cleaned;
       }
       tx.update(borrowRef, update);
+    });
+  }
+
+  /// ADMIN: menandai denda keterlambatan/kerusakan sudah dibayar lunas.
+  Future<void> markFinePaid(String borrowId) async {
+    final borrowRef = _borrowings.doc(borrowId);
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(borrowRef);
+      if (!snap.exists) {
+        throw const BorrowFailure('Transaksi tidak ditemukan.');
+      }
+      final record = BorrowingRecord.fromDoc(snap);
+      if (record.status != BorrowingStatus.returned) {
+        throw const BorrowFailure(
+          'Pelunasan denda hanya untuk alat yang sudah dikembalikan.',
+        );
+      }
+      if (record.totalDenda <= 0) {
+        throw const BorrowFailure('Transaksi ini tidak memiliki denda.');
+      }
+      if (record.dendaLunas) {
+        throw const BorrowFailure('Denda transaksi ini sudah lunas.');
+      }
+      tx.update(borrowRef, {
+        'denda_lunas': true,
+        'tanggal_bayar_denda': FieldValue.serverTimestamp(),
+      });
     });
   }
 

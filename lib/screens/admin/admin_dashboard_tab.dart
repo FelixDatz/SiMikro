@@ -26,6 +26,7 @@ class AdminDashboardTab extends StatelessWidget {
     required this.onHandOver,
     required this.onCancelApproved,
     required this.onReturn,
+    this.onMarkFinePaid,
   });
 
   final UserModel admin;
@@ -41,6 +42,7 @@ class AdminDashboardTab extends StatelessWidget {
   final ValueChanged<BorrowingRecord> onHandOver;
   final ValueChanged<BorrowingRecord> onCancelApproved;
   final ValueChanged<BorrowingRecord> onReturn;
+  final ValueChanged<BorrowingRecord>? onMarkFinePaid;
 
   @override
   Widget build(BuildContext context) {
@@ -312,6 +314,8 @@ class AdminDashboardTab extends StatelessWidget {
               onHandOver: () => onHandOver(record),
               onCancelApproved: () => onCancelApproved(record),
               onReturn: () => onReturn(record),
+              onMarkFinePaid:
+                  onMarkFinePaid != null ? () => onMarkFinePaid!(record) : null,
             ),
           ),
         const SizedBox(height: AppSpacing.lg),
@@ -345,6 +349,8 @@ class AdminDashboardTab extends StatelessWidget {
               onHandOver: () => onHandOver(record),
               onCancelApproved: () => onCancelApproved(record),
               onReturn: () => onReturn(record),
+              onMarkFinePaid:
+                  onMarkFinePaid != null ? () => onMarkFinePaid!(record) : null,
             ),
           ),
       ],

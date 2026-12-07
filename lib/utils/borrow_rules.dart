@@ -313,3 +313,88 @@ PendingQuotaResult evaluatePendingQuota(
 /// Benar jika pengajuan `approved` sudah melewati tanggal kembali tanpa serah terima.
 bool isApprovedExpired(DateTime tanggalKembali, DateTime now) =>
     dateOnly(now).isAfter(dateOnly(tanggalKembali));
+
+/// Tarif denda standar keterlambatan per hari per unit.
+const int kLateFinePerDayPerUnit = 5000;
+
+/// Tarif denda standar kerusakan ringan per unit.
+const int kMinorDamageFinePerUnit = 25000;
+
+/// Tarif denda standar kerusakan berat per unit.
+const int kMajorDamageFinePerUnit = 100000;
+
+/// Memformat angka rupiah dengan pemisah ribuan titik (contoh: `Rp25.000`).
+String formatRupiah(int amount) {
+  final negative = amount < 0;
+  final digits = amount.abs().toString();
+  final buffer = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) {
+      buffer.write('.');
+    }
+    buffer.write(digits[i]);
+  }
+  return negative ? '-Rp$buffer' : 'Rp$buffer';
+}
+
+/// Denda kerusakan bawaan berdasarkan kondisi kembali & jumlah unit.
+int defaultDamageFine(String kondisiKembali, int jumlah) {
+  final qty = jumlah < 1 ? 1 : jumlah;
+  if (kondisiKembali == 'Rusak Ringan') {
+    return kMinorDamageFinePerUnit * qty;
+  }
+  if (kondisiKembali == 'Rusak') {
+    return kMajorDamageFinePerUnit * qty;
+  }
+  return 0;
+}
+
+/// Rincian hasil kalkulasi denda pengembalian alat.
+class FineCalculation {
+  const FineCalculation({
+    required this.overdueDays,
+    required this.lateFine,
+    required this.damageFine,
+  });
+
+  final int overdueDays;
+  final int lateFine;
+  final int damageFine;
+
+  int get totalFine => lateFine + damageFine;
+  bool get hasFine => totalFine > 0;
+
+  String get summaryReason {
+    if (lateFine > 0 && damageFine > 0) {
+      return 'Terlambat $overdueDays hari & kerusakan alat';
+    }
+    if (lateFine > 0) {
+      return 'Terlambat $overdueDays hari';
+    }
+    if (damageFine > 0) {
+      return 'Kerusakan alat';
+    }
+    return 'Tanpa denda';
+  }
+}
+
+/// Menghitung denda keterlambatan dan kerusakan saat alat dikembalikan.
+FineCalculation calculateReturnFine({
+  required DateTime tanggalKembali,
+  required int jumlah,
+  required String kondisiKembali,
+  DateTime? returnedAt,
+  int? customDamageFine,
+}) {
+  final qty = jumlah < 1 ? 1 : jumlah;
+  final overdueDays = daysOverdue(tanggalKembali, returnedAt ?? DateTime.now());
+  final lateFine = overdueDays * qty * kLateFinePerDayPerUnit;
+  final damageFine = customDamageFine != null
+      ? (customDamageFine < 0 ? 0 : customDamageFine)
+      : defaultDamageFine(kondisiKembali, qty);
+  return FineCalculation(
+    overdueDays: overdueDays,
+    lateFine: lateFine,
+    damageFine: damageFine,
+  );
+}

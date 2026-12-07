@@ -15,6 +15,7 @@ import 'package:simikro/services/auth_service.dart';
 import 'package:simikro/services/borrow_service.dart';
 import 'package:simikro/services/item_service.dart';
 import 'package:simikro/theme/app_theme.dart';
+import 'package:simikro/utils/date_formatter.dart';
 import 'package:simikro/utils/image_codec.dart';
 import 'package:simikro/widgets/state_views.dart';
 
@@ -354,6 +355,178 @@ void main() {
         expect(find.text('Osiloskop Digital'), findsNothing);
         savedDocs = (await freshDb.collection('items').get()).docs;
         expect(savedDocs, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'StudentMainScreen langsung berpindah ke Riwayat setelah selesai menyewa',
+      (tester) async {
+        final freshDb = FakeFirebaseFirestore();
+        final freshAuth =
+            AuthService(auth: MockFirebaseAuth(), firestore: freshDb);
+        final freshItems = ItemService(firestore: freshDb);
+        final freshBorrows = BorrowService(firestore: freshDb);
+        await freshDb.collection('users').doc(student.id).set(student.toMap());
+        await freshItems.addItem(
+          namaAlat: 'Kamera Sony A6000',
+          kategori: 'Dokumentasi',
+          deskripsi: 'Mirrorless 24MP lengkap lensa kit',
+          stokTotal: 3,
+          kondisi: 'Baik',
+        );
+
+        await tester.pumpWidget(
+          wrap(
+            StudentMainScreen(
+              user: student,
+              authService: freshAuth,
+              itemService: freshItems,
+              borrowService: freshBorrows,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Mulai dari tab Katalog -> Detail -> Form Peminjaman
+        await tester.tap(find.text('Katalog'));
+        await tester.pumpAndSettle();
+        expect(find.text('DAFTAR PERLENGKAPAN'), findsOneWidget);
+
+        await tester.tap(find.text('Kamera Sony A6000'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ajukan Peminjaman'), findsOneWidget);
+
+        await tester.tap(find.text('Ajukan Peminjaman'));
+        await tester.pumpAndSettle();
+        expect(find.text('Formulir Peminjaman'), findsOneWidget);
+        expect(find.textContaining('Ketentuan denda:'), findsOneWidget);
+
+        await tester.enterText(
+          find.byType(TextFormField).first,
+          'Praktikum fotografi himpunan',
+        );
+        await tester.ensureVisible(find.text('Kirim Pengajuan'));
+        await tester.tap(find.text('Kirim Pengajuan'));
+        await tester.pumpAndSettle();
+
+        // Harus langsung mendarat di tab Riwayat (Peminjaman Saya), bukan Katalog
+        expect(find.text('Peminjaman Saya'), findsOneWidget);
+        expect(find.text('DAFTAR PERLENGKAPAN'), findsNothing);
+        expect(find.text('Kamera Sony A6000'), findsOneWidget);
+        expect(
+          find.textContaining('Alasan: Praktikum fotografi himpunan'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'AdminMainScreen mencatat pengembalian dengan denda lalu melunasi denda',
+      (tester) async {
+        final freshDb = FakeFirebaseFirestore();
+        final freshAuth =
+            AuthService(auth: MockFirebaseAuth(), firestore: freshDb);
+        final freshItems = ItemService(firestore: freshDb);
+        final freshBorrows = BorrowService(firestore: freshDb);
+        await freshDb.collection('users').doc(admin.id).set(admin.toMap());
+        await freshItems.addItem(
+          namaAlat: 'Tripod Takara',
+          kategori: 'Dokumentasi',
+          deskripsi: 'Tripod aluminium 140cm',
+          stokTotal: 2,
+          kondisi: 'Baik',
+        );
+        final itemDoc = (await freshDb.collection('items').get()).docs.first;
+        await freshDb.collection('items').doc(itemDoc.id).update({
+          'stok_tersedia': 1,
+        });
+
+        final today = dateOnly(DateTime.now());
+        final borrowRef = await freshDb.collection('borrowings').add({
+          'user_id': student.id,
+          'nama_peminjam': student.nama,
+          'nim': student.nim,
+          'item_id': itemDoc.id,
+          'nama_alat': 'Tripod Takara',
+          'jumlah': 1,
+          'tanggal_pinjam': Timestamp.fromDate(
+            today.subtract(const Duration(days: 4)),
+          ),
+          'tanggal_kembali': Timestamp.fromDate(
+            today.subtract(const Duration(days: 2)),
+          ),
+          'alasan': 'Pelatihan desain',
+          'status': 'borrowed',
+          'created_at': Timestamp.fromDate(
+            today.subtract(const Duration(days: 4)),
+          ),
+        });
+
+        await tester.pumpWidget(
+          wrap(
+            AdminMainScreen(
+              user: admin,
+              authService: freshAuth,
+              itemService: freshItems,
+              borrowService: freshBorrows,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('Catat Pengembalian'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.drag(
+          find.byType(Scrollable).first,
+          const Offset(0, -150),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Catat Pengembalian'));
+        await tester.pumpAndSettle();
+
+        // Denda keterlambatan 2 hari otomatis = Rp10.000
+        expect(find.textContaining('Keterlambatan (2 hr'), findsOneWidget);
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Rusak Ringan'));
+        await tester.pumpAndSettle();
+        // + Rusak Ringan Rp25.000 = Total Rp35.000
+        expect(find.text('Total Denda: Rp35.000'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Selesaikan'));
+        await tester.tap(find.text('Selesaikan'));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+
+        // Buka tab Permintaan -> filter Denda -> tandai lunas
+        await tester.tap(find.text('Permintaan'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.widgetWithText(FilterChip, 'Denda'));
+        await tester.tap(find.widgetWithText(FilterChip, 'Denda'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Total Denda: Rp35.000'), findsOneWidget);
+        expect(find.text('Belum Lunas'), findsOneWidget);
+        expect(find.text('Tandai Denda Lunas'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Tandai Denda Lunas'));
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Tandai Denda Lunas'));
+        await tester.pumpAndSettle();
+        expect(find.text('Konfirmasi Pelunasan Denda'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Tandai Lunas'));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Lunas'), findsOneWidget);
+        final updatedBorrow =
+            (await freshDb.collection('borrowings').doc(borrowRef.id).get())
+                .data()!;
+        expect(updatedBorrow['total_denda'], 35000);
+        expect(updatedBorrow['denda_lunas'], isTrue);
       },
     );
   });

@@ -7,6 +7,7 @@ import 'package:simikro/models/borrow_model.dart';
 import 'package:simikro/models/item_model.dart';
 import 'package:simikro/models/user_model.dart';
 import 'package:simikro/services/item_service.dart';
+import 'package:simikro/utils/borrow_rules.dart';
 import 'package:simikro/utils/firestore_parsers.dart';
 import 'package:simikro/utils/image_codec.dart';
 import 'package:simikro/utils/report_exporter.dart';
@@ -108,6 +109,11 @@ void main() {
       'catatan_persetujuan': 'Silakan ambil',
       'catatan_pengembalian': 'Lengkap',
       'kondisi_kembali': 'Baik',
+      'hari_terlambat': 2,
+      'denda_terlambat': 10000,
+      'denda_kerusakan': 0,
+      'total_denda': 10000,
+      'denda_lunas': false,
       'tanggal_dikembalikan': Timestamp.fromDate(DateTime(2026, 12, 3)),
       'created_at': Timestamp.fromDate(DateTime(2026, 11, 30)),
     });
@@ -124,6 +130,10 @@ void main() {
       expect(csv, contains('"Felix, Jr."'));
       expect(csv, contains('"Kamera ""M50"""'));
       expect(csv, contains('Dikembalikan'));
+      expect(csv, contains('Rp10.000'));
+      expect(csv, contains('Belum Lunas'));
+      expect(record.hasFine, isTrue);
+      expect(record.hasUnpaidFine, isTrue);
     });
 
     test('buildBorrowingsPdf menghasilkan bytes PDF yang valid', () async {
@@ -176,6 +186,31 @@ void main() {
       final oversized = Uint8List(kMaxEncodedImageBytes + 1);
       final tooLargeUri = encodeImageDataUri(oversized, mimeType: 'image/jpeg');
       expect(ItemService.isValidImageUrl(tooLargeUri), isFalse);
+    });
+  });
+
+  group('Fine rules & formatRupiah', () {
+    test('formatRupiah dan defaultDamageFine memformat tarif standar', () {
+      expect(formatRupiah(0), 'Rp0');
+      expect(formatRupiah(5000), 'Rp5.000');
+      expect(formatRupiah(125000), 'Rp125.000');
+      expect(defaultDamageFine('Baik', 2), 0);
+      expect(defaultDamageFine('Rusak Ringan', 2), 50000);
+      expect(defaultDamageFine('Rusak', 1), 100000);
+    });
+
+    test('calculateReturnFine menggabungkan denda terlambat dan kerusakan', () {
+      final result = calculateReturnFine(
+        tanggalKembali: DateTime(2026, 12, 1),
+        returnedAt: DateTime(2026, 12, 4),
+        jumlah: 2,
+        kondisiKembali: 'Rusak Ringan',
+      );
+      expect(result.overdueDays, 3);
+      expect(result.lateFine, 30000); // 3 hari * 2 unit * Rp5.000
+      expect(result.damageFine, 50000); // 2 unit * Rp25.000
+      expect(result.totalFine, 80000);
+      expect(result.hasFine, isTrue);
     });
   });
 }
